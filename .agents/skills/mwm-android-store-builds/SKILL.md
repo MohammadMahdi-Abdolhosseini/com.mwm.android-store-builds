@@ -11,7 +11,7 @@ Open **Tools > MWM > Android Store Builds** after switching to Android. Choose t
 
 ## Best practices
 
-Compare Cobal's existing `StoreAndroidBuildWindow` and Gradle hook before adopting. Keep package ID, version, signing and billing keys game-owned. Check that the selected storefront matches scripts, Gradle dependencies and the target marketplace.
+Compare existing Android build tooling and Gradle hooks before adopting. Keep package ID, version, signing and billing keys game-owned. Check that the selected storefront matches scripts, Gradle dependencies and the target marketplace.
 
 ## Verify the integration
 

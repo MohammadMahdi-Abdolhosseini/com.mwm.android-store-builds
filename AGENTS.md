@@ -6,7 +6,7 @@ Install the package, switch the Editor target to Android, and open **Tools > MWM
 
 ## Functional gaps and adoption work
 
-The shared window has fixed presets and lacks Cobal's inline version/version-code controls and billing public-key configuration. Retain game-owned per-store configuration and check local Gradle hooks before enabling the package hooks.
+The shared window edits the Android version and version code. Store-specific billing public keys belong to game composition. Retain game-owned per-store configuration and check local Gradle hooks before enabling the package hooks.
 
 ## Verify changes
 
