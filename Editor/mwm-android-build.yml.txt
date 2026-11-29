@@ -1,0 +1,145 @@
+name: Android Store Builds
+run-name: Android build ${{ github.ref_name }}
+on:
+  push:
+    tags:
+      - 'mwm-android-build/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-store-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  presets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.presets.outputs.matrix }}
+    steps:
+      - id: presets
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^mwm-android-build/([1-9a-f])-[0-9a-f]{32}$') {
+            throw 'Invalid build tag.'
+          }
+          $mask = [Convert]::ToInt32($Matches[1], 16)
+          $names = @('bazaar-aab', 'bazaar-apk-arm64', 'myket-apk-arm64', 'myket-apk-armv7')
+          $selected = @(for ($i = 0; $i -lt $names.Count; $i++) {
+            if ($mask -band (1 -shl $i)) { $names[$i] }
+          })
+          "matrix=$(ConvertTo-Json -Compress -InputObject $selected)" >> $env:GITHUB_OUTPUT
+
+  build:
+    needs: presets
+    runs-on: [self-hosted, Windows, unity-android]
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: ${{ fromJSON(needs.presets.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build Android artifact
+        shell: pwsh
+        env:
+          MWM_ANDROID_PRESET: ${{ matrix.preset }}
+          MWM_ANDROID_KEY_ALIAS: ${{ secrets.MWM_ANDROID_KEY_ALIAS }}
+          MWM_ANDROID_STORE_PASSWORD: ${{ secrets.MWM_ANDROID_STORE_PASSWORD }}
+          MWM_ANDROID_KEY_PASSWORD: ${{ secrets.MWM_ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.MWM_ANDROID_KEYSTORE_BASE64 }}
+          MWM_PROJECT_PATH: '__MWM_PROJECT_PATH__'
+        run: |
+          $project = (Resolve-Path -LiteralPath (Join-Path $env:GITHUB_WORKSPACE $env:MWM_PROJECT_PATH)).Path
+          $version = (Select-String '^m_EditorVersion: (\S+)' (Join-Path $project 'ProjectSettings/ProjectVersion.txt')).Matches[0].Groups[1].Value
+          if ($version -cnotmatch '^\d+\.\d+\.\d+[abfp]\d+$') { throw 'Invalid Unity project version.' }
+          $editor = if ($env:MWM_UNITY_EDITOR_ROOT) { $env:MWM_UNITY_EDITOR_ROOT } else { Join-Path $env:ProgramFiles 'Unity/Hub/Editor' }
+          $unity = Join-Path $editor "$version/Editor/Unity.exe"
+          if (!(Test-Path -LiteralPath $unity)) { throw "Install Unity $version with Android Build Support on this runner." }
+          if (!$env:KEYSTORE_BASE64) { throw 'Set the MWM_ANDROID_KEYSTORE_BASE64 GitHub Actions secret.' }
+          $build = Join-Path $env:RUNNER_TEMP ("mwm-android-" + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory $build | Out-Null
+          $env:MWM_ANDROID_KEYSTORE = Join-Path $build 'signing.keystore'
+          $env:MWM_ANDROID_OUTPUT = Join-Path $build 'artifacts'
+          "MWM_ARTIFACT_PATH=$env:MWM_ANDROID_OUTPUT" >> $env:GITHUB_ENV
+          "MWM_BUILD_PATH=$build" >> $env:GITHUB_ENV
+          try {
+            [IO.File]::WriteAllBytes($env:MWM_ANDROID_KEYSTORE, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+            Remove-Item Env:KEYSTORE_BASE64
+            $log = Join-Path $build 'unity.log'
+            $arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', 'Android', '-projectPath',
+              ('"' + $project + '"'), '-executeMethod', 'Mwm.AndroidStoreBuilds.AndroidStoreBuild.BuildFromCommandLine',
+              '-logFile', ('"' + $log + '"'))
+            $process = Start-Process -FilePath $unity -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 }
+            if ($process.ExitCode -ne 0) { throw "Unity failed with exit code $($process.ExitCode)." }
+          } finally {
+            if (Test-Path -LiteralPath $env:MWM_ANDROID_KEYSTORE) {
+              Remove-Item -LiteralPath $env:MWM_ANDROID_KEYSTORE -Force
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.preset }}
+          path: ${{ env.MWM_ARTIFACT_PATH }}/*
+          if-no-files-found: error
+      - name: Clean temporary build output
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:MWM_BUILD_PATH -and (Test-Path -LiteralPath $env:MWM_BUILD_PATH)) {
+            $path = (Resolve-Path -LiteralPath $env:MWM_BUILD_PATH).Path
+            $root = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+            if ($path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and
+                (Split-Path $path -Leaf) -match '^mwm-android-[0-9a-f]{32}$') {
+              Remove-Item -LiteralPath $path -Recurse -Force
+            }
+          }
+
+  release:
+    needs: [presets, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRESETS: ${{ needs.presets.outputs.matrix }}
+        run: |
+          $files = @(foreach ($preset in (ConvertFrom-Json $env:PRESETS)) {
+            $extension = if ($preset -eq 'bazaar-aab') { 'aab' } else { 'apk' }
+            $file = "packages/$preset/$preset.$extension"
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file." }
+            $file
+          })
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = $env:GITHUB_REF_NAME
+          $existing = gh release view "$tag" --repo "$repo" --json isDraft,url,assets 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $release = $existing | ConvertFrom-Json
+            if (!$release.isDraft) {
+              $expected = @($files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
+              $actual = @($release.assets.name | Sort-Object)
+              if (Compare-Object $expected $actual) { throw 'Published release assets differ from the selected builds.' }
+              "[Download the Android builds]($($release.url))" >> $env:GITHUB_STEP_SUMMARY
+              exit 0
+            }
+          } else {
+            gh release create "$tag" --repo "$repo" --verify-tag --draft --prerelease --title "Android build $($env:GITHUB_SHA.Substring(0, 8))" --notes "Built from $($env:GITHUB_SHA)."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload "$tag" @files --repo "$repo" --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $url = gh release view "$tag" --repo "$repo" --json url --jq .url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "[Download the Android builds]($url)" >> $env:GITHUB_STEP_SUMMARY
