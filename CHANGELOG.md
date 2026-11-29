@@ -2,6 +2,7 @@
 
 ## [0.1.1] - 2026-11-29
 
+- Add Android version and version-code editing and validate the values before building.
 - Add the package adoption skill and update the integration guidance.
 
 ## Unreleased
