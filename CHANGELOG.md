@@ -11,6 +11,8 @@
 
 ## Unreleased
 
+- Add the MIT license for MWM-owned code and documentation.
+
 - Edit and validate Android version and version code in the build window. Local and CI builds use the project settings.
 
 ## 0.1.0
