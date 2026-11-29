@@ -19,6 +19,25 @@ namespace Mwm.AndroidStoreBuilds
 
         private void OnGUI()
         {
+            using (new EditorGUI.DisabledScope(busy))
+            {
+                EditorGUI.BeginChangeCheck();
+                string version = EditorGUILayout.DelayedTextField("Version", PlayerSettings.bundleVersion);
+                int versionCode = EditorGUILayout.DelayedIntField("Version Code", PlayerSettings.Android.bundleVersionCode);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    if (string.IsNullOrWhiteSpace(version) || versionCode <= 0)
+                        SetMessage("Enter a version and a positive Android version code.", MessageType.Error);
+                    else
+                    {
+                        PlayerSettings.bundleVersion = version.Trim();
+                        PlayerSettings.Android.bundleVersionCode = versionCode;
+                        AssetDatabase.SaveAssets();
+                        SetMessage("Project version saved. Commit ProjectSettings before building on GitHub.", MessageType.Info);
+                    }
+                }
+            }
+
             EditorGUILayout.LabelField("Android build presets", EditorStyles.boldLabel);
             for (int i = 0; i < BuildPresets.All.Count; i++)
             {

@@ -21,6 +21,9 @@ namespace Mwm.AndroidStoreBuilds
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
                 throw new BuildFailedException("Switch the active Unity build target to Android.");
 
+            if (string.IsNullOrWhiteSpace(PlayerSettings.bundleVersion) || PlayerSettings.Android.bundleVersionCode <= 0)
+                throw new BuildFailedException("Set a version and a positive Android version code in Player Settings.");
+
             var scenes = EditorBuildSettings.scenes.Where(item => item.enabled).Select(item => item.path).ToArray();
             if (scenes.Length == 0)
                 throw new BuildFailedException("Enable at least one Android build scene.");
