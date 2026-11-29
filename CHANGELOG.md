@@ -9,7 +9,7 @@
 - Add Android version and version-code editing and validate the values before building.
 - Add the package adoption skill and update the integration guidance.
 
-## Unreleased
+## [0.1.3]
 
 - Add the MIT license for MWM-owned code and documentation.
 
