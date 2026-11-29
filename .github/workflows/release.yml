@@ -31,8 +31,8 @@ jobs:
           test "$RELEASE_TAG" = "v$version"
           package_name="$(jq -er '.name' package.json)"
           display_name="$(jq -er '.displayName // .name' package.json)"
-          awk -v heading="## [$version]" -v alternative="## $version" '
-            ($0 == heading || $0 == alternative) { found = 1; next }
+          awk -v heading="## ["$version"]" -v alternative="## $version" '
+            ($0 == heading || index($0, heading " - ") == 1 || $0 == alternative || index($0, alternative " - ") == 1) { found = 1; next }
             found && /^## / { exit }
             found { print }
           ' CHANGELOG.md > release-notes.md
