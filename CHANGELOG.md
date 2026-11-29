@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1] - 2026-11-29
+
+- Add the package adoption skill and update the integration guidance.
+
 ## Unreleased
 
 - Edit and validate Android version and version code in the build window. Local and CI builds use the project settings.
