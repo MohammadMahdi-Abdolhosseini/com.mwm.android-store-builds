@@ -16,6 +16,25 @@ namespace Mwm.AndroidStoreBuilds
             Build(BuildPresets.Get(preset), RequiredEnvironment("MWM_ANDROID_OUTPUT"), true);
         }
 
+        internal static bool UnsignedBuild { get; private set; }
+
+        public static void BuildUnsignedFromCommandLine()
+        {
+            var args = Environment.GetCommandLineArgs();
+            int index = Array.IndexOf(args, "-mwmPreset");
+            if (index < 0 || index + 1 == args.Length)
+                throw new BuildFailedException("Pass -mwmPreset followed by a store preset.");
+            UnsignedBuild = true;
+            try
+            {
+                Build(BuildPresets.Get(args[index + 1]), Path.GetFullPath("Builds/MwmUnsigned"), false);
+            }
+            finally
+            {
+                UnsignedBuild = false;
+            }
+        }
+
         internal static void Build(BuildPreset preset, string folder, bool releaseSigning)
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
@@ -40,7 +59,10 @@ namespace Mwm.AndroidStoreBuilds
             string oldAlias = PlayerSettings.Android.keyaliasName;
             string oldPassword = PlayerSettings.Android.keystorePass;
             string oldAliasPassword = PlayerSettings.Android.keyaliasPass;
-            string output = Path.Combine(Path.GetFullPath(folder), preset.FileName);
+            string suffix = UnsignedBuild ? "-unsigned" : releaseSigning || oldSigning ? "" : "-debug-signed";
+            string output = Path.Combine(Path.GetFullPath(folder), StoreBuildSettings.instance.FileName(preset, suffix));
+            if (File.Exists(output))
+                throw new BuildFailedException($"An artifact already exists at {output}.");
             Directory.CreateDirectory(Path.GetDirectoryName(output));
             try
             {
@@ -54,7 +76,7 @@ namespace Mwm.AndroidStoreBuilds
                 PlayerSettings.Android.buildApkPerCpuArchitecture = false;
                 EditorUserBuildSettings.buildAppBundle = preset.Bundle;
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
-                PlayerSettings.Android.useCustomKeystore = releaseSigning || oldSigning;
+                PlayerSettings.Android.useCustomKeystore = !UnsignedBuild && (releaseSigning || oldSigning);
                 if (releaseSigning)
                 {
                     PlayerSettings.Android.keystoreName = RequiredEnvironment("MWM_ANDROID_KEYSTORE");
@@ -68,7 +90,7 @@ namespace Mwm.AndroidStoreBuilds
                     target = BuildTarget.Android,
                     scenes = scenes,
                     locationPathName = output,
-                    options = BuildOptions.CleanBuildCache,
+                    options = UnsignedBuild ? BuildOptions.None : BuildOptions.CleanBuildCache,
                     extraScriptingDefines = new[] { preset.Store == "bazaar" ? "STORE_BAZAAR" : "STORE_MYKET" }
                 });
                 if (report.summary.result != BuildResult.Succeeded)

@@ -33,114 +33,99 @@ jobs:
 
   build:
     needs: presets
-    runs-on: [self-hosted, Windows, unity-android]
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         preset: ${{ fromJSON(needs.presets.outputs.matrix) }}
+    env:
+      MWM_PROJECT_PATH: '__MWM_PROJECT_PATH__'
     steps:
+      - name: Require a private repository for the private Bazaar adapter
+        if: vars.MWM_BAZAAR_REVISION != '' && !github.event.repository.private
+        shell: pwsh
+        run: throw 'The private Bazaar revision requires a private build repository.'
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Build Android artifact
-        shell: pwsh
-        env:
-          MWM_ANDROID_PRESET: ${{ matrix.preset }}
-          MWM_ANDROID_KEY_ALIAS: ${{ secrets.MWM_ANDROID_KEY_ALIAS }}
-          MWM_ANDROID_STORE_PASSWORD: ${{ secrets.MWM_ANDROID_STORE_PASSWORD }}
-          MWM_ANDROID_KEY_PASSWORD: ${{ secrets.MWM_ANDROID_KEY_PASSWORD }}
-          KEYSTORE_BASE64: ${{ secrets.MWM_ANDROID_KEYSTORE_BASE64 }}
-          MWM_PROJECT_PATH: '__MWM_PROJECT_PATH__'
-        run: |
-          $project = (Resolve-Path -LiteralPath (Join-Path $env:GITHUB_WORKSPACE $env:MWM_PROJECT_PATH)).Path
-          $version = (Select-String '^m_EditorVersion: (\S+)' (Join-Path $project 'ProjectSettings/ProjectVersion.txt')).Matches[0].Groups[1].Value
-          if ($version -cnotmatch '^\d+\.\d+\.\d+[abfp]\d+$') { throw 'Invalid Unity project version.' }
-          $editor = if ($env:MWM_UNITY_EDITOR_ROOT) { $env:MWM_UNITY_EDITOR_ROOT } else { Join-Path $env:ProgramFiles 'Unity/Hub/Editor' }
-          $unity = Join-Path $editor "$version/Editor/Unity.exe"
-          if (!(Test-Path -LiteralPath $unity)) { throw "Install Unity $version with Android Build Support on this runner." }
-          if (!$env:KEYSTORE_BASE64) { throw 'Set the MWM_ANDROID_KEYSTORE_BASE64 GitHub Actions secret.' }
-          $build = Join-Path $env:RUNNER_TEMP ("mwm-android-" + [Guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory $build | Out-Null
-          $env:MWM_ANDROID_KEYSTORE = Join-Path $build 'signing.keystore'
-          $env:MWM_ANDROID_OUTPUT = Join-Path $build 'artifacts'
-          "MWM_ARTIFACT_PATH=$env:MWM_ANDROID_OUTPUT" >> $env:GITHUB_ENV
-          "MWM_BUILD_PATH=$build" >> $env:GITHUB_ENV
-          try {
-            [IO.File]::WriteAllBytes($env:MWM_ANDROID_KEYSTORE, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
-            Remove-Item Env:KEYSTORE_BASE64
-            $log = Join-Path $build 'unity.log'
-            $arguments = @('-batchmode', '-nographics', '-quit', '-buildTarget', 'Android', '-projectPath',
-              ('"' + $project + '"'), '-executeMethod', 'Mwm.AndroidStoreBuilds.AndroidStoreBuild.BuildFromCommandLine',
-              '-logFile', ('"' + $log + '"'))
-            $process = Start-Process -FilePath $unity -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 80 }
-            if ($process.ExitCode -ne 0) { throw "Unity failed with exit code $($process.ExitCode)." }
-          } finally {
-            if (Test-Path -LiteralPath $env:MWM_ANDROID_KEYSTORE) {
-              Remove-Item -LiteralPath $env:MWM_ANDROID_KEYSTORE -Force
-            }
-          }
-      - uses: actions/upload-artifact@v4
+          lfs: true
+      - name: Prepare private Bazaar checkout
+        if: vars.MWM_BAZAAR_REVISION != ''
+        uses: actions/checkout@v4
         with:
-          name: ${{ matrix.preset }}
-          path: ${{ env.MWM_ARTIFACT_PATH }}/*
-          if-no-files-found: error
-          overwrite: true
-      - name: Clean temporary build output
-        if: always()
+          repository: MohammadMahdi-Abdolhosseini/com.mwm.purchases.bazaar
+          ref: ${{ vars.MWM_BAZAAR_REVISION }}
+          token: ${{ secrets.MWM_BAZAAR_READ_TOKEN }}
+          path: ${{ env.MWM_PROJECT_PATH }}/Packages/com.mwm.purchases.bazaar
+          persist-credentials: false
+      - name: Validate package sources
         shell: pwsh
         run: |
-          if ($env:MWM_BUILD_PATH -and (Test-Path -LiteralPath $env:MWM_BUILD_PATH)) {
-            $path = (Resolve-Path -LiteralPath $env:MWM_BUILD_PATH).Path
-            $root = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
-            if ($path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                (Split-Path $path -Leaf) -match '^mwm-android-[0-9a-f]{32}$') {
-              Remove-Item -LiteralPath $path -Recurse -Force
+          $packages = Join-Path $env:MWM_PROJECT_PATH 'Packages'
+          $manifest = Join-Path $packages manifest.json
+          $document = Get-Content $manifest -Raw | ConvertFrom-Json -AsHashtable
+          $dependencies = $document.dependencies
+          foreach ($id in @($dependencies.Keys)) {
+            if ($dependencies[$id] -notmatch '^(?:git\+)?file:') { continue }
+            if ($id -eq 'com.mwm.purchases.bazaar' -and (Test-Path (Join-Path $packages "$id/package.json"))) {
+              $actual = git -C (Join-Path $packages $id) rev-parse HEAD
+              $pin = ($dependencies[$id] -split '#', 2)[-1]
+              if ($LASTEXITCODE -ne 0 -or $pin -cne $actual) { throw 'Bazaar checkout must match the manifest commit pin.' }
+              $dependencies.Remove($id)
+              $document | ConvertTo-Json -Depth 20 | Set-Content $manifest
+              continue
             }
+            throw "The hosted runner cannot resolve the local dependency $id."
           }
-
-  release:
-    needs: [presets, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: packages
-      - name: Publish prerelease
-        shell: pwsh
+      - name: Build unsigned Android artifact
+        uses: game-ci/unity-builder@v4
         env:
-          GH_TOKEN: ${{ github.token }}
-          PRESETS: ${{ needs.presets.outputs.matrix }}
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: ${{ env.MWM_PROJECT_PATH }}
+          targetPlatform: Android
+          versioning: None
+          allowDirtyBuild: true
+          buildMethod: Mwm.AndroidStoreBuilds.AndroidStoreBuild.BuildUnsignedFromCommandLine
+          customParameters: -mwmPreset ${{ matrix.preset }}
+      - name: Stage artifact and build identity
+        shell: pwsh
         run: |
-          $files = @(foreach ($preset in (ConvertFrom-Json $env:PRESETS)) {
-            $extension = if ($preset -eq 'bazaar-aab') { 'aab' } else { 'apk' }
-            $file = "packages/$preset/$preset.$extension"
-            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file." }
-            $file
-          })
-          $repo = $env:GITHUB_REPOSITORY
-          $tag = $env:GITHUB_REF_NAME
-          $existing = gh release view "$tag" --repo "$repo" --json isDraft,url,assets 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            $release = $existing | ConvertFrom-Json
-            if (!$release.isDraft) {
-              $expected = @($files | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object)
-              $actual = @($release.assets.name | Sort-Object)
-              if (Compare-Object $expected $actual) { throw 'Published release assets differ from the selected builds.' }
-              "[Download the Android builds]($($release.url))" >> $env:GITHUB_STEP_SUMMARY
-              exit 0
+          $output = Join-Path $env:MWM_PROJECT_PATH 'Builds/MwmUnsigned'
+          $files = @(Get-ChildItem $output -File | Where-Object Extension -in '.apk', '.aab')
+          if ($files.Count -ne 1) { throw 'Expected exactly one Android artifact.' }
+          $file = $files[0]
+          if ($file.Extension -eq '.apk') {
+            $signer = Get-ChildItem (Join-Path $env:ANDROID_HOME 'build-tools') -Directory |
+              Sort-Object { if ($_.Name -match '^\d+\.\d+\.\d+$') { [version]$_.Name } else { [version]'0.0' } } -Descending |
+              ForEach-Object { Join-Path $_.FullName apksigner } |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (!$signer) { throw 'Android SDK apksigner is required to check the unsigned APK.' }
+            $verification = & $signer verify --print-certs $file.FullName 2>&1
+            if ($LASTEXITCODE -eq 0 -or ($verification -join "`n") -notmatch 'Missing META-INF/MANIFEST.MF') {
+              throw 'Expected a valid APK archive without an Android signature.'
             }
           } else {
-            gh release create "$tag" --repo "$repo" --verify-tag --draft --prerelease --title "Android build $($env:GITHUB_SHA.Substring(0, 8))" --notes "Built from $($env:GITHUB_SHA)."
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+            try {
+              if ($archive.Entries.FullName -match '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$') {
+                throw 'The bundle is already signed.'
+              }
+            } finally { $archive.Dispose() }
           }
-          gh release upload "$tag" @files --repo "$repo" --clobber
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $url = gh release view "$tag" --repo "$repo" --json url --jq .url
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "[Download the Android builds]($url)" >> $env:GITHUB_STEP_SUMMARY
+          @{
+            commit = $env:GITHUB_SHA
+            runId = $env:GITHUB_RUN_ID
+            repository = $env:GITHUB_REPOSITORY
+            filename = $file.Name
+            sha256 = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
+            preset = '${{ matrix.preset }}'
+          } | ConvertTo-Json | Set-Content (Join-Path $output 'build-identity.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.preset }}
+          path: ${{ env.MWM_PROJECT_PATH }}/Builds/MwmUnsigned/*
+          if-no-files-found: error

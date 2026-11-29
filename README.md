@@ -1,13 +1,17 @@
 # MWM Android Store Builds
 
-Install the package and choose **Tools > MWM > Android Store Builds**. Select any combination of Bazaar AAB with ARM64 and ARMv7, Bazaar ARM64 APK, Myket ARM64 APK, and Myket ARMv7 APK. **Build Locally** uses the current Android project, enabled scenes, and Editor signing configuration.
+Open **Tools > MWM > Store Setup**. The existing **Android Store Builds** menu opens the same window. With MWM Purchases installed, **Setup** edits the game's Bazaar and Myket billing public keys. **Products** edits the game-owned SKU catalog. **Build** previews artifact names and lets you set the output folder, app version and version code.
 
-**Build on GitHub** generates the game repository's workflow on your current branch when it is missing. Commit and push that branch yourself, then click again. The Editor pushes only a uniquely named build tag pointing to the current pushed commit. The run uses the workflow in that commit and publishes the validated files as one prerelease in the game repository.
+## Local builds
 
-## GitHub runner
+Select an Android preset and click **Build Locally**. Unity uses the project's configured signing when available. A local build using Android debug signing shows a warning and ends in `-debug-signed.apk` or `-debug-signed.aab`. Choose a new name or move an existing artifact before rebuilding to the same path.
 
-Register a Windows self-hosted GitHub Actions runner labeled `unity-android` with PowerShell 7. Install the game's Unity version with Android Build Support, SDK, NDK, JDK, and IL2CPP. Activate the Unity license for the runner account. The workflow finds Unity under the standard Hub install folder or `MWM_UNITY_EDITOR_ROOT` on the runner. Use a runner reserved for trusted game contributors.
+## GitHub-hosted builds
 
-Set the game repository's Actions secrets `MWM_ANDROID_KEYSTORE_BASE64`, `MWM_ANDROID_STORE_PASSWORD`, `MWM_ANDROID_KEY_ALIAS`, and `MWM_ANDROID_KEY_PASSWORD`. The keystore is decoded under the runner's temporary directory. The release job uses GitHub's workflow token with repository contents write access.
+**Build on GitHub** generates the workflow when missing. Review and commit it, push the current branch, then click again. It pushes a build tag referencing the pushed commit. If the old workflow is already present, move it aside before generating the hosted workflow. Review any custom workflow changes before committing.
 
-Commit the game manifest, lockfile, and any embedded packages. The runner must be able to resolve every package from the game checkout or a network source available to it.
+The hosted job uses GameCI on Linux. Set the Unity activation secrets appropriate to your license. Private Bazaar support uses the repository variable `MWM_BAZAAR_REVISION` and secret `MWM_BAZAAR_READ_TOKEN`, scoped to read that repository. For the local Bazaar Git pin, the workflow checks out that same commit into its temporary project as an embedded package. The approved commit must first be reachable in the private repository. Make other local dependencies available to the hosted project separately.
+
+Download and extract the unsigned artifact from its Actions run. Keep `build-identity.json` beside it. In **Sign Downloaded APK or AAB**, enter the repository, run ID, and full commit SHA shown by GitHub. The tool checks the download hash and the Android package ID and version against the local project, then runs Android signing tools using the selected local keystore. The keystore and passwords stay on the PC. The **Verify Keystore** button tests the credentials with a disposable signed archive and shows the certificate fingerprint.
+
+[GameCI build configuration](https://game.ci/docs/github/builder/)

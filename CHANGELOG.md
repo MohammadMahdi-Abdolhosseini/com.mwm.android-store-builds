@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Add Store Setup, output-name previews, hosted unsigned Android builds, and local artifact signing.
+
 ## [0.1.1] - 2026-11-29
 
 - Add Android version and version-code editing and validate the values before building.

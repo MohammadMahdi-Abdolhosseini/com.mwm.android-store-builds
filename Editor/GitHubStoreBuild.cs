@@ -14,7 +14,7 @@ namespace Mwm.AndroidStoreBuilds
         private const string Template = "Packages/com.mwm.android-store-builds/Editor/mwm-android-build.yml.txt";
         private const string CommitMessage = "Commit and push your changes before building on GitHub.";
 
-        internal static async Task<(string Actions, string Release)> StartAsync(int mask)
+        internal static async Task<string> StartAsync(int mask)
         {
             if (mask < 1 || mask > 15)
                 throw new ArgumentOutOfRangeException(nameof(mask));
@@ -26,7 +26,7 @@ namespace Mwm.AndroidStoreBuilds
             return await Task.Run(() => Start(mask, contents, project));
         }
 
-        private static (string Actions, string Release) Start(int mask, string template, string project)
+        private static string Start(int mask, string template, string project)
         {
             string root = Git(project, "rev-parse", "--show-toplevel");
             string branch = Git(root, "branch", "--show-current");
@@ -46,10 +46,8 @@ namespace Mwm.AndroidStoreBuilds
                 throw new InvalidOperationException($"Created {Workflow}. {CommitMessage}");
             }
 
-            if (!File.ReadAllText(workflowPath).Contains("mwm-android-build/**"))
-                throw new InvalidOperationException($"{Workflow} does not support the MWM build tag trigger.");
-            if (Git(root, "status", "--porcelain").Length != 0)
-                throw new InvalidOperationException(CommitMessage);
+            if (!File.ReadAllText(workflowPath).Contains("BuildUnsignedFromCommandLine"))
+                throw new InvalidOperationException($"Move the old {Workflow} aside, then generate and review the hosted workflow before committing it.");
 
             string tracking = Git(root, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)",
                 $"refs/heads/{branch}");
@@ -72,8 +70,7 @@ namespace Mwm.AndroidStoreBuilds
             string tag = $"mwm-android-build/{mask:x}-{Guid.NewGuid():N}";
             Git(root, "push", "--no-follow-tags", url, $"{head}:refs/tags/{tag}");
             string github = "https://github.com/" + repo.Groups[1].Value;
-            return ($"{github}/actions/workflows/mwm-android-build.yml?query=branch%3A{Uri.EscapeDataString(tag)}",
-                $"{github}/releases/tag/{tag}");
+            return $"{github}/actions/workflows/mwm-android-build.yml?query=branch%3A{Uri.EscapeDataString(tag)}";
         }
 
         private static string Git(string directory, params string[] arguments)
