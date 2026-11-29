@@ -21,7 +21,9 @@ namespace Mwm.AndroidStoreBuilds
             var template = AssetDatabase.LoadAssetAtPath<TextAsset>(Template);
             if (template == null)
                 throw new InvalidOperationException("The shared GitHub build workflow template is missing.");
-            return await Task.Run(() => Start(mask, template.text, Directory.GetCurrentDirectory()));
+            string contents = template.text;
+            string project = Directory.GetCurrentDirectory();
+            return await Task.Run(() => Start(mask, contents, project));
         }
 
         private static (string Actions, string Release) Start(int mask, string template, string project)
