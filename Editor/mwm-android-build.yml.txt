@@ -86,6 +86,7 @@ jobs:
           name: ${{ matrix.preset }}
           path: ${{ env.MWM_ARTIFACT_PATH }}/*
           if-no-files-found: error
+          overwrite: true
       - name: Clean temporary build output
         if: always()
         shell: pwsh
