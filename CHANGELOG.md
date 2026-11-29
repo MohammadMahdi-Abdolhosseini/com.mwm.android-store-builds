@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.2] - 2026-11-29
 
 - Add Store Setup, output-name previews, hosted unsigned Android builds, and local artifact signing.
 
