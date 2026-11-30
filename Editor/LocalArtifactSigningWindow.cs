@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -13,39 +12,23 @@ namespace Mwm.AndroidStoreBuilds
 {
     internal sealed class LocalArtifactSigningWindow : EditorWindow
     {
-        [Serializable]
-        private sealed class BuildIdentity
-        {
-            public string commit;
-            public string runId;
-            public string repository;
-            public string filename;
-            public string sha256;
-        }
-
         private string artifact = "";
         private string keystore = "";
         private string alias = "";
         private string storePassword = "";
         private string keyPassword = "";
-        private string repository = "";
-        private string run = "";
-        private string commit = "";
         private string message;
         private MessageType messageType;
 
-        internal static void Open() => GetWindow<LocalArtifactSigningWindow>(true, "Sign Android Artifact");
+        internal static void Open() => GetWindow<LocalArtifactSigningWindow>(true, "Android Signing Tools");
 
         private void OnGUI()
         {
-            DrawFile("Downloaded APK or AAB", ref artifact);
+            DrawFile("Unsigned APK or AAB", ref artifact);
             DrawFile("Local keystore", ref keystore);
             alias = EditorGUILayout.TextField("Key alias", alias);
             storePassword = EditorGUILayout.PasswordField("Keystore password", storePassword);
             keyPassword = EditorGUILayout.PasswordField("Key password", keyPassword);
-            repository = EditorGUILayout.TextField("Expected GitHub repository", repository);
-            run = EditorGUILayout.TextField("Expected GitHub run ID", run);
-            commit = EditorGUILayout.TextField("Expected commit SHA", commit);
             bool verifyKey = GUILayout.Button("Verify Keystore");
             bool signArtifact = GUILayout.Button("Sign and Verify");
             if (verifyKey || signArtifact)
@@ -133,23 +116,7 @@ namespace Mwm.AndroidStoreBuilds
         {
             ValidateKeyInputs();
             if (!File.Exists(artifact))
-                throw new InvalidOperationException("Select the downloaded artifact.");
-            if (!Regex.IsMatch(repository, @"^[\w.-]+/[\w.-]+$") ||
-                !Regex.IsMatch(run, @"^\d+$") || !Regex.IsMatch(commit, @"^[a-fA-F0-9]{40}$"))
-                throw new InvalidOperationException("Enter the repository, run ID and full commit SHA from GitHub Actions.");
-            var identity = JsonUtility.FromJson<BuildIdentity>(
-                File.ReadAllText(Path.Combine(Path.GetDirectoryName(artifact), "build-identity.json")));
-            using var stream = File.OpenRead(artifact);
-            using var sha = SHA256.Create();
-            string digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
-            stream.Close();
-            if (identity == null || identity.runId != run ||
-                !string.Equals(identity.repository, repository, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(identity.commit, commit, StringComparison.OrdinalIgnoreCase) ||
-                identity.filename != Path.GetFileName(artifact) ||
-                !string.Equals(identity.sha256, digest, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The downloaded file does not match the expected run metadata.");
-
+                throw new InvalidOperationException("Select an unsigned APK or AAB.");
             string android = AndroidTools;
             string jdk = Path.Combine(android, "OpenJDK", "bin");
             string tools = Directory.GetDirectories(Path.Combine(android, "SDK", "build-tools"))
@@ -159,9 +126,9 @@ namespace Mwm.AndroidStoreBuilds
             string stem = Path.GetFileNameWithoutExtension(artifact);
             const string unsignedSuffix = "-unsigned";
             if (!stem.EndsWith(unsignedSuffix, StringComparison.Ordinal))
-                throw new InvalidOperationException("Select the unsigned artifact from the GitHub build.");
+                throw new InvalidOperationException("Select an artifact with the -unsigned filename suffix.");
             string output = Path.Combine(Path.GetDirectoryName(artifact),
-                stem.Substring(0, stem.Length - unsignedSuffix.Length) + "-release-signed" + extension);
+                stem.Substring(0, stem.Length - unsignedSuffix.Length) + extension);
             if (File.Exists(output))
                 throw new IOException("A signed output already exists. Move it before signing again.");
             string candidate = output + ".tmp";

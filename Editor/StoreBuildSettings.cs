@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using UnityEditor;
 
@@ -16,15 +15,20 @@ namespace Mwm.AndroidStoreBuilds
         internal string FileName(BuildPreset preset, string suffix)
         {
             string name = outputName.Trim();
+            if (name.Length == 0)
+                name = string.Concat(PlayerSettings.productName.Trim().Select(c => InvalidCharacter(c) ? '_' : c)).TrimEnd('.', ' ');
+            if (string.IsNullOrWhiteSpace(name))
+                name = "Android";
             string version = PlayerSettings.bundleVersion;
-            if (name.Length > 0 && (Invalid(name) || Invalid(version)))
+            if (Invalid(name) || Invalid(version))
                 throw new ArgumentException("The build name and version must be valid filename components.");
-            string stem = name.Length == 0 ? preset.Id : $"{name}-{version}-{preset.Id}";
-            return stem + suffix + Path.GetExtension(preset.FileName);
+            return $"{name}_v{version}-{preset.Store}-{preset.ArchitectureName}{suffix}{preset.Extension}";
         }
 
         private static bool Invalid(string value) =>
             string.IsNullOrWhiteSpace(value) || value.EndsWith(".") || value.EndsWith(" ") ||
-            value.Any(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c));
+            value.Any(InvalidCharacter);
+
+        private static bool InvalidCharacter(char c) => char.IsControl(c) || "<>:\"/\\|?*".Contains(c);
     }
 }

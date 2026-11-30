@@ -16,6 +16,11 @@ namespace Mwm.AndroidStoreBuilds
             Build(BuildPresets.Get(preset), RequiredEnvironment("MWM_ANDROID_OUTPUT"), true);
         }
 
+        internal static bool HasLocalKeystore =>
+            !string.IsNullOrWhiteSpace(PlayerSettings.Android.keystoreName);
+
+        internal static string LocalSigningSuffix => HasLocalKeystore ? "" : "-debug-signed";
+
         internal static bool UnsignedBuild { get; private set; }
 
         public static void BuildUnsignedFromCommandLine()
@@ -59,7 +64,7 @@ namespace Mwm.AndroidStoreBuilds
             string oldAlias = PlayerSettings.Android.keyaliasName;
             string oldPassword = PlayerSettings.Android.keystorePass;
             string oldAliasPassword = PlayerSettings.Android.keyaliasPass;
-            string suffix = UnsignedBuild ? "-unsigned" : releaseSigning || oldSigning ? "" : "-debug-signed";
+            string suffix = UnsignedBuild ? "-unsigned" : releaseSigning ? "" : LocalSigningSuffix;
             string output = Path.Combine(Path.GetFullPath(folder), StoreBuildSettings.instance.FileName(preset, suffix));
             if (File.Exists(output))
                 throw new BuildFailedException($"An artifact already exists at {output}.");
@@ -76,7 +81,7 @@ namespace Mwm.AndroidStoreBuilds
                 PlayerSettings.Android.buildApkPerCpuArchitecture = false;
                 EditorUserBuildSettings.buildAppBundle = preset.Bundle;
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = false;
-                PlayerSettings.Android.useCustomKeystore = !UnsignedBuild && (releaseSigning || oldSigning);
+                PlayerSettings.Android.useCustomKeystore = !UnsignedBuild && (releaseSigning || HasLocalKeystore);
                 if (releaseSigning)
                 {
                     PlayerSettings.Android.keystoreName = RequiredEnvironment("MWM_ANDROID_KEYSTORE");

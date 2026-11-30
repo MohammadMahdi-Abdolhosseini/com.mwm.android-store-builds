@@ -21,7 +21,10 @@ namespace Mwm.AndroidStoreBuilds
         internal string Store { get; }
         internal bool Bundle { get; }
         internal AndroidArchitecture Architectures { get; }
-        internal string FileName => Id + (Bundle ? ".aab" : ".apk");
+        internal string Extension => Bundle ? ".aab" : ".apk";
+        internal string ArchitectureName =>
+            Architectures == (AndroidArchitecture.ARM64 | AndroidArchitecture.ARMv7) ? "arm64-armv7" :
+            Architectures == AndroidArchitecture.ARM64 ? "arm64" : "armv7";
     }
 
     internal static class BuildPresets

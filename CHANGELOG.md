@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.4] - 2026-11-30
+
+- Separate Android Store Builds from Store Setup, use assigned local keystores, and simplify artifact naming and optional signing.
+
 ## [0.1.2] - 2026-11-29
 
 - Add Store Setup, output-name previews, hosted unsigned Android builds, and local artifact signing.

@@ -11,21 +11,13 @@ namespace Mwm.AndroidStoreBuilds
         private bool busy;
         private string message;
         private string link;
-        private int section;
         private MessageType messageType;
 
-        [MenuItem("Tools/MWM/Store Setup")]
         [MenuItem("Tools/MWM/Android Store Builds")]
-        private static void ShowWindow() => GetWindow<AndroidStoreBuildWindow>("Store Setup");
+        private static void ShowWindow() => GetWindow<AndroidStoreBuildWindow>("Android Store Builds");
 
         private void OnGUI()
         {
-            section = GUILayout.Toolbar(section, new[] { "Setup", "Products", "Build" });
-            if (section != 2)
-            {
-                DrawBilling(section == 1);
-                return;
-            }
             DrawBuildSettings();
             using (new EditorGUI.DisabledScope(busy))
             {
@@ -54,6 +46,8 @@ namespace Mwm.AndroidStoreBuilds
                 selection = selected ? selection | bit : selection & ~bit;
             }
 
+            DrawOutputPreviews();
+
             using (new EditorGUI.DisabledScope(busy || selection == 0))
             {
                 if (GUILayout.Button("Build Locally"))
@@ -65,28 +59,8 @@ namespace Mwm.AndroidStoreBuilds
                 EditorGUILayout.HelpBox(message, messageType);
             if (!string.IsNullOrEmpty(link) && GUILayout.Button("Open GitHub Actions"))
                 Application.OpenURL(link);
-            if (GUILayout.Button("Sign Downloaded APK or AAB"))
+            if (GUILayout.Button("Open Android Signing Tools"))
                 LocalArtifactSigningWindow.Open();
-        }
-
-        private static void DrawBilling(bool products)
-        {
-            if (!products)
-            {
-                var packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-                foreach (string store in new[] { "bazaar", "myket" })
-                    EditorGUILayout.LabelField(store, Array.Exists(packages,
-                        item => item.name == "com.mwm.purchases." + store) ? "Installed" : "Adapter required");
-            }
-            var panel = Type.GetType("Mwm.Purchases.StoreCatalogPanel, Mwm.Purchases.Editor");
-            if (panel == null)
-            {
-                EditorGUILayout.HelpBox("Install MWM Purchases and the required store adapters to configure billing.", MessageType.Info);
-                if (GUILayout.Button("Open Package Manager"))
-                    UnityEditor.PackageManager.UI.Window.Open("com.mwm.purchases");
-                return;
-            }
-            panel.GetMethod("Draw").Invoke(null, new object[] { products });
         }
 
         private void DrawBuildSettings()
@@ -107,14 +81,25 @@ namespace Mwm.AndroidStoreBuilds
                 }
             }
 
-            bool debugSigning = !PlayerSettings.Android.useCustomKeystore;
+        }
+
+        private void DrawOutputPreviews()
+        {
+            bool debugSigning = !AndroidStoreBuild.HasLocalKeystore;
             if (debugSigning)
                 EditorGUILayout.HelpBox("Local builds will use Android debug signing.", MessageType.Warning);
             try
             {
+                var settings = StoreBuildSettings.instance;
                 foreach (var preset in Selected())
-                    EditorGUILayout.LabelField(settings.FileName(preset, debugSigning ? "-debug-signed" : ""),
-                        settings.FileName(preset, "-unsigned"));
+                {
+                    EditorGUILayout.LabelField("Local", EditorStyles.miniBoldLabel);
+                    EditorGUILayout.SelectableLabel(settings.FileName(preset, AndroidStoreBuild.LocalSigningSuffix),
+                        GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                    EditorGUILayout.LabelField("GitHub", EditorStyles.miniBoldLabel);
+                    EditorGUILayout.SelectableLabel(settings.FileName(preset, "-unsigned"),
+                        GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                }
             }
             catch (ArgumentException exception)
             {
@@ -146,7 +131,7 @@ namespace Mwm.AndroidStoreBuilds
         {
             busy = true;
             link = null;
-            SetMessage("Checking the current branchÃ¢â‚¬Â¦", MessageType.Info);
+            SetMessage("Checking the current branch…", MessageType.Info);
             try
             {
                 link = await GitHubStoreBuild.StartAsync(selection);
