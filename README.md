@@ -1,6 +1,6 @@
 # MWM Android Store Builds
 
-Open **Tools > MWM > Android Store Builds** to set the output folder, app version and version code, then preview and build the selected presets. To configure billing and products, use **Tools > MWM > Store Setup** from MWM Purchases.
+Open **Tools > MWM > Store Setup**. Use **Setup** and **Products** to configure billing with MWM Purchases installed. In **Build**, set the output folder, version and version code, choose presets, and click **Filenames** to preview their artifact names.
 
 ## Local builds
 

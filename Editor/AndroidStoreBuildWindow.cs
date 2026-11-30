@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -8,19 +10,34 @@ namespace Mwm.AndroidStoreBuilds
     internal sealed class AndroidStoreBuildWindow : EditorWindow
     {
         [SerializeField] private int selection = 1;
+        [SerializeField] private int section;
+        private Vector2 scroll;
         private bool busy;
+        private float progress;
+        private string progressLabel;
         private string message;
         private string link;
         private MessageType messageType;
 
-        [MenuItem("Tools/MWM/Android Store Builds")]
-        private static void ShowWindow() => GetWindow<AndroidStoreBuildWindow>("Android Store Builds");
+        [MenuItem("Tools/MWM/Store Setup")]
+        private static void ShowWindow() => GetWindow<AndroidStoreBuildWindow>("Store Setup");
 
         private void OnGUI()
         {
-            DrawBuildSettings();
+            section = GUILayout.Toolbar(section, new[] { "Setup", "Products", "Build" });
+            using var view = new EditorGUILayout.ScrollViewScope(scroll);
+            scroll = view.scrollPosition;
+            if (section == 2)
+                DrawBuild();
+            else
+                DrawBilling(section == 1);
+        }
+
+        private void DrawBuild()
+        {
             using (new EditorGUI.DisabledScope(busy))
             {
+                DrawBuildSettings();
                 EditorGUI.BeginChangeCheck();
                 string version = EditorGUILayout.DelayedTextField("Version", PlayerSettings.bundleVersion);
                 int versionCode = EditorGUILayout.DelayedIntField("Version Code", PlayerSettings.Android.bundleVersionCode);
@@ -38,15 +55,16 @@ namespace Mwm.AndroidStoreBuilds
                 }
             }
 
-            EditorGUILayout.LabelField("Android build presets", EditorStyles.boldLabel);
-            for (int i = 0; i < BuildPresets.All.Count; i++)
+            using (new EditorGUI.DisabledScope(busy))
             {
-                int bit = 1 << i;
-                bool selected = EditorGUILayout.ToggleLeft(BuildPresets.All[i].Label, (selection & bit) != 0);
-                selection = selected ? selection | bit : selection & ~bit;
+                EditorGUILayout.LabelField("Android build presets", EditorStyles.boldLabel);
+                for (int i = 0; i < BuildPresets.All.Count; i++)
+                {
+                    int bit = 1 << i;
+                    bool selected = EditorGUILayout.ToggleLeft(BuildPresets.All[i].Label, (selection & bit) != 0);
+                    selection = selected ? selection | bit : selection & ~bit;
+                }
             }
-
-            DrawOutputPreviews();
 
             using (new EditorGUI.DisabledScope(busy || selection == 0))
             {
@@ -55,12 +73,45 @@ namespace Mwm.AndroidStoreBuilds
                 if (GUILayout.Button("Build on GitHub"))
                     BuildOnGitHub();
             }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(AndroidStoreBuild.HasLocalKeystore
+                    ? "Local signing: custom keystore" : "Local signing: debug");
+                using (new EditorGUI.DisabledScope(selection == 0))
+                    if (GUILayout.Button("Filenames", EditorStyles.miniButton, GUILayout.Width(75)))
+                        FilenameWindow.Open(Selected().ToArray());
+            }
+
+            if (busy)
+                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, progressLabel);
             if (!string.IsNullOrEmpty(message))
                 EditorGUILayout.HelpBox(message, messageType);
             if (!string.IsNullOrEmpty(link) && GUILayout.Button("Open GitHub Actions"))
                 Application.OpenURL(link);
             if (GUILayout.Button("Open Android Signing Tools"))
                 LocalArtifactSigningWindow.Open();
+        }
+
+        private static void DrawBilling(bool products)
+        {
+            var panel = Type.GetType("Mwm.Purchases.StoreCatalogPanel, Mwm.Purchases.Editor");
+            if (panel == null)
+            {
+                EditorGUILayout.HelpBox("Install MWM Purchases to configure billing and products.", MessageType.Info);
+                if (GUILayout.Button("Open Package Manager"))
+                    UnityEditor.PackageManager.UI.Window.Open("com.mwm.purchases");
+                return;
+            }
+
+            if (!products)
+            {
+                var packages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
+                foreach (string store in new[] { "bazaar", "myket" })
+                    EditorGUILayout.LabelField(store, Array.Exists(packages,
+                        item => item.name == "com.mwm.purchases." + store) ? "Installed" : "Adapter required");
+            }
+
+            panel.GetMethod("Draw").Invoke(null, new object[] { products });
         }
 
         private void DrawBuildSettings()
@@ -83,31 +134,48 @@ namespace Mwm.AndroidStoreBuilds
 
         }
 
-        private void DrawOutputPreviews()
+        private sealed class FilenameWindow : EditorWindow
         {
-            bool debugSigning = !AndroidStoreBuild.HasLocalKeystore;
-            if (debugSigning)
-                EditorGUILayout.HelpBox("Local builds will use Android debug signing.", MessageType.Warning);
-            try
+            [SerializeField] private string[] names;
+            private Vector2 scroll;
+
+            internal static void Open(BuildPreset[] presets)
             {
+                var window = CreateInstance<FilenameWindow>();
+                window.titleContent = new GUIContent("Build Filenames");
+                window.minSize = new Vector2(300, 85);
+                window.position = new Rect(GUIUtility.GUIToScreenPoint(Event.current.mousePosition),
+                    new Vector2(480, Mathf.Min(220, 35 + presets.Length * 42)));
                 var settings = StoreBuildSettings.instance;
-                foreach (var preset in Selected())
+                try
                 {
-                    EditorGUILayout.LabelField("Local", EditorStyles.miniBoldLabel);
-                    EditorGUILayout.SelectableLabel(settings.FileName(preset, AndroidStoreBuild.LocalSigningSuffix),
-                        GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    EditorGUILayout.LabelField("GitHub", EditorStyles.miniBoldLabel);
-                    EditorGUILayout.SelectableLabel(settings.FileName(preset, "-unsigned"),
-                        GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                    window.names = presets.SelectMany(preset => new[]
+                    {
+                        "Local    " + settings.FileName(preset, AndroidStoreBuild.LocalSigningSuffix),
+                        "GitHub   " + settings.FileName(preset, "-unsigned")
+                    }).ToArray();
                 }
+                catch (ArgumentException exception)
+                {
+                    window.names = new[] { exception.Message };
+                }
+                window.ShowUtility();
             }
-            catch (ArgumentException exception)
+
+            private void OnGUI()
             {
-                EditorGUILayout.HelpBox(exception.Message, MessageType.Error);
+                using var view = new EditorGUILayout.ScrollViewScope(scroll);
+                scroll = view.scrollPosition;
+                foreach (string name in names ?? Array.Empty<string>())
+                {
+                    float width = EditorStyles.label.CalcSize(new GUIContent(name)).x + 12;
+                    EditorGUILayout.SelectableLabel(name, EditorStyles.label,
+                        GUILayout.MinWidth(width), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                }
             }
         }
 
-        private void BuildLocally()
+        private async void BuildLocally()
         {
             string output = StoreBuildSettings.instance.outputFolder;
             if (string.IsNullOrWhiteSpace(output))
@@ -115,15 +183,28 @@ namespace Mwm.AndroidStoreBuilds
                 SetMessage("Choose a build output folder.", MessageType.Error);
                 return;
             }
+            var presets = Selected().ToArray();
+            busy = true;
+            message = null;
+            link = null;
             try
             {
-                foreach (BuildPreset preset in Selected())
-                    AndroidStoreBuild.Build(preset, output, false);
+                for (int i = 0; i < presets.Length; i++)
+                {
+                    ReportProgress((float)i / presets.Length, $"Building {i + 1} of {presets.Length} · {presets[i].Label}");
+                    await Task.Delay(100);
+                    AndroidStoreBuild.Build(presets[i], output, false);
+                }
                 SetMessage($"Builds saved to {output}", MessageType.Info);
             }
             catch (Exception exception)
             {
                 SetMessage(exception.Message, MessageType.Error);
+            }
+            finally
+            {
+                busy = false;
+                Repaint();
             }
         }
 
@@ -131,10 +212,12 @@ namespace Mwm.AndroidStoreBuilds
         {
             busy = true;
             link = null;
-            SetMessage("Checking the current branch…", MessageType.Info);
+            message = null;
+            ReportProgress(0, "Checking the current branch…");
             try
             {
-                link = await GitHubStoreBuild.StartAsync(selection);
+                link = await GitHubStoreBuild.StartAsync(selection,
+                    new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)));
                 SetMessage("Build tag pushed. Download the unsigned artifact from its GitHub Actions run.", MessageType.Info);
             }
             catch (Exception exception)
@@ -153,6 +236,13 @@ namespace Mwm.AndroidStoreBuilds
             for (int i = 0; i < BuildPresets.All.Count; i++)
                 if ((selection & (1 << i)) != 0)
                     yield return BuildPresets.All[i];
+        }
+
+        private void ReportProgress(float fraction, string label)
+        {
+            progress = fraction;
+            progressLabel = label;
+            Repaint();
         }
 
         private void SetMessage(string value, MessageType type)

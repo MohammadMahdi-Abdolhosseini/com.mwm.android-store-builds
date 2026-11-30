@@ -14,7 +14,7 @@ namespace Mwm.AndroidStoreBuilds
         private const string Template = "Packages/com.mwm.android-store-builds/Editor/mwm-android-build.yml.txt";
         private const string CommitMessage = "Commit and push your changes before building on GitHub.";
 
-        internal static async Task<string> StartAsync(int mask)
+        internal static async Task<string> StartAsync(int mask, IProgress<(float Fraction, string Label)> progress)
         {
             if (mask < 1 || mask > 15)
                 throw new ArgumentOutOfRangeException(nameof(mask));
@@ -23,10 +23,10 @@ namespace Mwm.AndroidStoreBuilds
                 throw new InvalidOperationException("The shared GitHub build workflow template is missing.");
             string contents = template.text;
             string project = Directory.GetCurrentDirectory();
-            return await Task.Run(() => Start(mask, contents, project));
+            return await Task.Run(() => Start(mask, contents, project, progress));
         }
 
-        private static string Start(int mask, string template, string project)
+        private static string Start(int mask, string template, string project, IProgress<(float Fraction, string Label)> progress)
         {
             string root = Git(project, "rev-parse", "--show-toplevel");
             string branch = Git(root, "branch", "--show-current");
@@ -62,12 +62,14 @@ namespace Mwm.AndroidStoreBuilds
             if (!repo.Success)
                 throw new InvalidOperationException("The current branch must track a GitHub game repository.");
             string head = Git(root, "rev-parse", "HEAD");
+            progress.Report((0.35f, "Verifying the pushed commit…"));
             string advertised = Git(root, "ls-remote", "--heads", url, upstream);
             if (advertised.Split('\t')[0] != head)
                 throw new InvalidOperationException(CommitMessage);
             Git(root, "cat-file", "-e", $"HEAD:{Workflow}");
 
             string tag = $"mwm-android-build/{mask:x}-{Guid.NewGuid():N}";
+            progress.Report((0.75f, "Pushing the build tag…"));
             Git(root, "push", "--no-follow-tags", url, $"{head}:refs/tags/{tag}");
             string github = "https://github.com/" + repo.Groups[1].Value;
             return $"{github}/actions/workflows/mwm-android-build.yml?query=branch%3A{Uri.EscapeDataString(tag)}";

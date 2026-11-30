@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Combine store setup and Android builds in one window with a compact filename preview and inline build status.
+
 ## [0.1.4] - 2026-11-30
 
 - Separate Android Store Builds from Store Setup, use assigned local keystores, and simplify artifact naming and optional signing.
