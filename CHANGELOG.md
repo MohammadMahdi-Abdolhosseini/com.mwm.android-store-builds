@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.1.7] - 2026-11-30
 
 - Show live Unity worker logs, elapsed time, and progress during local builds.
 
@@ -12,7 +12,7 @@
 
 - Stop queued local presets on cancellation and report Unity build cancellation separately from failure.
 - Combine store setup and Android builds in one window with a compact filename preview and inline build status.
-Use with MWM Purchases 0.1.5 for the combined Store Setup window. An active local preset still uses Unityâ€™s build dialog for cancellation when available.
+Use with MWM Purchases 0.1.5 for the combined Store Setup window. An active local preset still uses UnityÃ¢â‚¬â„¢s build dialog for cancellation when available.
 
 ## [0.1.4] - 2026-11-30
 
