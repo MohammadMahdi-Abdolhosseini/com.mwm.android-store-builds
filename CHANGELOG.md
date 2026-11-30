@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stop queued local presets on cancellation and report Unity build cancellation separately from failure.
 - Combine store setup and Android builds in one window with a compact filename preview and inline build status.
 
 ## [0.1.4] - 2026-11-30

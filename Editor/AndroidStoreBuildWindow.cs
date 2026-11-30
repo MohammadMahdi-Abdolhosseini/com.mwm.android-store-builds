@@ -13,6 +13,8 @@ namespace Mwm.AndroidStoreBuilds
         [SerializeField] private int section;
         private Vector2 scroll;
         private bool busy;
+        private bool localBuildRunning;
+        private bool cancelLocalBuild;
         private float progress;
         private string progressLabel;
         private string message;
@@ -84,6 +86,12 @@ namespace Mwm.AndroidStoreBuilds
 
             if (busy)
                 EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, progressLabel);
+            if (localBuildRunning)
+            {
+                using (new EditorGUI.DisabledScope(cancelLocalBuild))
+                    if (GUILayout.Button("Cancel Remaining Local Builds"))
+                        cancelLocalBuild = true;
+            }
             if (!string.IsNullOrEmpty(message))
                 EditorGUILayout.HelpBox(message, messageType);
             if (!string.IsNullOrEmpty(link) && GUILayout.Button("Open GitHub Actions"))
@@ -185,6 +193,8 @@ namespace Mwm.AndroidStoreBuilds
             }
             var presets = Selected().ToArray();
             busy = true;
+            localBuildRunning = true;
+            cancelLocalBuild = false;
             message = null;
             link = null;
             try
@@ -193,9 +203,15 @@ namespace Mwm.AndroidStoreBuilds
                 {
                     ReportProgress((float)i / presets.Length, $"Building {i + 1} of {presets.Length} · {presets[i].Label}");
                     await Task.Delay(100);
+                    if (cancelLocalBuild)
+                        throw new OperationCanceledException();
                     AndroidStoreBuild.Build(presets[i], output, false);
                 }
                 SetMessage($"Builds saved to {output}", MessageType.Info);
+            }
+            catch (OperationCanceledException)
+            {
+                SetMessage("Local builds canceled. Completed artifacts are kept.", MessageType.Info);
             }
             catch (Exception exception)
             {
@@ -203,6 +219,7 @@ namespace Mwm.AndroidStoreBuilds
             }
             finally
             {
+                localBuildRunning = false;
                 busy = false;
                 Repaint();
             }

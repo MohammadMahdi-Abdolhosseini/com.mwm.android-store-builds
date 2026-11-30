@@ -98,6 +98,8 @@ namespace Mwm.AndroidStoreBuilds
                     options = UnsignedBuild ? BuildOptions.None : BuildOptions.CleanBuildCache,
                     extraScriptingDefines = new[] { preset.Store == "bazaar" ? "STORE_BAZAAR" : "STORE_MYKET" }
                 });
+                if (report.summary.result == BuildResult.Cancelled && !releaseSigning && !UnsignedBuild)
+                    throw new OperationCanceledException();
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new BuildFailedException($"{preset.Label} failed with {report.summary.result}.");
 
