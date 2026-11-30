@@ -2,10 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.PackageManager;
 using UnityEngine;
 
 namespace Mwm.AndroidStoreBuilds
@@ -38,9 +38,10 @@ namespace Mwm.AndroidStoreBuilds
             string alias = PlayerSettings.Android.keyaliasName;
             string keystorePassword = PlayerSettings.Android.keystorePass;
             string aliasPassword = PlayerSettings.Android.keyaliasPass;
-            var localPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
-                .Where(package => package.source == UnityEditor.PackageManager.PackageSource.Local)
-                .ToDictionary(package => package.name, package => package.resolvedPath);
+            var resolvedPackages = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()
+                .Where(package => package.source != PackageSource.BuiltIn && package.source != PackageSource.Embedded)
+                .Select(package => (Name: package.name, Path: package.resolvedPath))
+                .ToArray();
 
             await Task.Run(() =>
             {
@@ -59,16 +60,18 @@ namespace Mwm.AndroidStoreBuilds
                     snapshotCreated = true;
                     foreach (string folder in new[] { "Assets", "Packages", "ProjectSettings" })
                         CopyDirectory(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
-                    string manifest = Path.Combine(snapshot, "Packages", "manifest.json");
-                    string manifestContents = File.ReadAllText(manifest);
-                    foreach (var package in localPackages)
+                    // Embedded packages override the original Git and registry references in the manifest.
+                    // Include indirect dependencies so their resolution also stays local to the worker.
+                    foreach (var package in resolvedPackages)
                     {
-                        string pattern = "(\"" + Regex.Escape(package.Key) + "\"\\s*:\\s*\")file:[^\"]*(\")";
-                        string absolutePath = "file:" + Path.GetFullPath(package.Value, project).Replace((char)92, '/').Replace(((char)34).ToString(), "\\" + (char)34);
-                        manifestContents = Regex.Replace(manifestContents, pattern,
-                            match => match.Groups[1].Value + absolutePath + match.Groups[2].Value);
+                        cancellation.ThrowIfCancellationRequested();
+                        if (string.IsNullOrEmpty(package.Path) || !File.Exists(Path.Combine(package.Path, "package.json")))
+                            throw new IOException($"Resolved package {package.Name} is missing from disk. Resolve the project packages in Unity before building offline.");
+
+                        progress.Report((0, $"Copying resolved package {package.Name}..."));
+                        string destination = Path.Combine(snapshot, "Packages", package.Name);
+                        CopyDirectory(package.Path, destination, cancellation);
                     }
-                    File.WriteAllText(manifest, manifestContents);
 
                     Directory.CreateDirectory(logs);
                     Directory.CreateDirectory(staging);

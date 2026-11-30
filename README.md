@@ -8,6 +8,8 @@ Select an Android preset and click **Build Locally**. Unity uses the project's c
 
 Local builds run in a separate batch-mode Unity process using a temporary copy of the saved Assets, Packages, and ProjectSettings. The Build tab shows the current preset and **Cancel Local Build** stops the worker and skips the remaining presets. Completed artifacts stay in the output folder. Worker logs are written to `Logs/MwmAndroidBuilds` in the original project. The temporary project may need to import assets on startup.
 
+The worker embeds copies of the open project's resolved Unity packages in its temporary project, including Git and registry dependencies. Resolve the project packages before going offline. Offline Android builds also require an available Unity license, installed Android tools, and any dependencies the build needs from the local Gradle cache.
+
 ## GitHub-hosted builds
 
 **Build on GitHub** generates the workflow when missing. Review and commit it, push the current branch, then click again. It pushes a build tag referencing the pushed commit. If the old workflow is already present, move it aside before generating the hosted workflow. Review any custom workflow changes before committing.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reuse the open project's resolved Unity packages in the batch worker for offline local builds.
+
 ## [0.1.7] - 2026-11-30
 
 - Show live Unity worker logs, elapsed time, and progress during local builds.
