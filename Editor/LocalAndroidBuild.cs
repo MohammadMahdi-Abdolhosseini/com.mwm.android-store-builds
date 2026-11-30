@@ -15,7 +15,8 @@ namespace Mwm.AndroidStoreBuilds
         private const string SnapshotPrefix = ".mwm-android-build-";
 
         internal static async Task RunAsync(BuildPreset[] presets, string outputFolder,
-            IProgress<(float Fraction, string Label)> progress, CancellationToken cancellation)
+            IProgress<(float Fraction, string Label)> progress, IProgress<string> logPath,
+            CancellationToken cancellation)
         {
             string project = Path.GetFullPath(Directory.GetCurrentDirectory());
             string parent = Path.GetFullPath(Path.GetTempPath());
@@ -53,7 +54,7 @@ namespace Mwm.AndroidStoreBuilds
                         if (File.Exists(Path.Combine(output, filename)))
                             throw new IOException($"An artifact already exists at {Path.Combine(output, filename)}.");
 
-                    progress.Report((0, "Preparing a temporary Unity projectÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦"));
+                    progress.Report((0, "Preparing a temporary Unity project..."));
                     Directory.CreateDirectory(snapshot);
                     snapshotCreated = true;
                     foreach (string folder in new[] { "Assets", "Packages", "ProjectSettings" })
@@ -77,7 +78,8 @@ namespace Mwm.AndroidStoreBuilds
                         cancellation.ThrowIfCancellationRequested();
                         var preset = presets[i];
                         string log = Path.Combine(logs, $"{id}-{preset.Id}.log");
-                        progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length} ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {preset.Label}"));
+                        progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length}: {preset.Label}"));
+                        logPath.Report(log);
                         var start = new ProcessStartInfo(editor)
                         {
                             WorkingDirectory = snapshot,

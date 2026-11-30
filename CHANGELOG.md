@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show live Unity worker logs, elapsed time, and progress during local builds.
+
 ## [0.1.6] - 2026-11-30
 
 - Run local Android builds in a separate batch-mode Unity process with in-window progress and cancellation.

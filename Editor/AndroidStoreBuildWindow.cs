@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using UnityEditor.SceneManagement;
@@ -15,6 +16,14 @@ namespace Mwm.AndroidStoreBuilds
         private Vector2 scroll;
         private bool busy;
         private static CancellationTokenSource localBuild;
+        private const int VisibleLogLines = 6;
+        private const int LogLinesPerPoll = 256;
+        private const double RepaintInterval = 0.1;
+        private readonly Queue<string> buildLog = new();
+        private StreamReader logReader;
+        private string activeLogPath;
+        private double busySince;
+        private double nextUpdate;
         private float progress;
         private string progressLabel;
         private string message;
@@ -85,7 +94,16 @@ namespace Mwm.AndroidStoreBuilds
             }
 
             if (busy)
-                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, progressLabel);
+                DrawBuildProgress();
+            if (buildLog.Count > 0)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField("Unity build log", EditorStyles.miniBoldLabel);
+                    foreach (string line in buildLog)
+                        EditorGUILayout.LabelField(line, EditorStyles.miniLabel);
+                }
+            }
             if (localBuild != null)
             {
                 using (new EditorGUI.DisabledScope(localBuild.IsCancellationRequested))
@@ -99,6 +117,82 @@ namespace Mwm.AndroidStoreBuilds
             if (GUILayout.Button("Open Android Signing Tools"))
                 LocalArtifactSigningWindow.Open();
         }
+
+        private void DrawBuildProgress()
+        {
+            double elapsed = Math.Max(0, EditorApplication.timeSinceStartup - busySince);
+            var duration = TimeSpan.FromSeconds(elapsed);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.LabelField(progressLabel, EditorStyles.miniBoldLabel);
+                GUILayout.Label($"Busy for {(int)duration.TotalMinutes:00}:{duration.Seconds:00}", EditorStyles.miniLabel);
+            }
+
+            Rect bar = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+            if (localBuild == null)
+            {
+                EditorGUI.ProgressBar(bar, progress, string.Empty);
+                return;
+            }
+
+            // Unity batch mode does not report a consistent percentage for the active preset.
+            // The solid portion shows finished presets and the moving segment shows active work.
+            EditorGUI.DrawRect(bar, EditorGUIUtility.isProSkin ? new Color(0.20f, 0.20f, 0.20f) : Color.white);
+            var fill = new Color(0.22f, 0.50f, 0.73f);
+            float complete = bar.width * progress;
+            EditorGUI.DrawRect(new Rect(bar.x, bar.y, complete, bar.height), fill);
+            float remaining = bar.width - complete;
+            float segment = remaining * 0.22f;
+            float offset = (remaining - segment) * Mathf.PingPong((float)elapsed, 1f);
+            EditorGUI.DrawRect(new Rect(bar.x + complete + offset, bar.y, segment, bar.height),
+                new Color(0.46f, 0.70f, 0.90f));
+        }
+
+        private void Update()
+        {
+            if (!busy || EditorApplication.timeSinceStartup < nextUpdate)
+                return;
+            nextUpdate = EditorApplication.timeSinceStartup + RepaintInterval;
+            ReadBuildLog();
+            Repaint();
+        }
+
+        private void ReadBuildLog()
+        {
+            if (activeLogPath == null)
+                return;
+
+            try
+            {
+                logReader ??= new StreamReader(new FileStream(activeLogPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete));
+                for (int i = 0; i < LogLinesPerPoll; i++)
+                {
+                    string line = logReader.ReadLine();
+                    if (line == null)
+                        break;
+                    line = line.Trim();
+                    if (line.Length == 0)
+                        continue;
+                    if (buildLog.Count == VisibleLogLines)
+                        buildLog.Dequeue();
+                    buildLog.Enqueue(line);
+                }
+            }
+            catch (IOException)
+            {
+                // The worker may not have created the log yet.
+            }
+        }
+
+        private void SetLogPath(string path)
+        {
+            logReader?.Dispose();
+            logReader = null;
+            activeLogPath = path;
+        }
+
+        private void OnDestroy() => SetLogPath(null);
 
         private static void DrawBilling(bool products)
         {
@@ -196,6 +290,9 @@ namespace Mwm.AndroidStoreBuilds
             AssetDatabase.SaveAssets();
             var presets = Selected().ToArray();
             busy = true;
+            busySince = EditorApplication.timeSinceStartup;
+            nextUpdate = busySince;
+            buildLog.Clear();
             localBuild = new CancellationTokenSource();
             AssemblyReloadEvents.beforeAssemblyReload += CancelLocalBuild;
             EditorApplication.quitting += CancelLocalBuild;
@@ -206,7 +303,7 @@ namespace Mwm.AndroidStoreBuilds
                 ReportProgress(0, "Preparing local build…");
                 await LocalAndroidBuild.RunAsync(presets, output,
                     new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)),
-                    localBuild.Token);
+                    new Progress<string>(SetLogPath), localBuild.Token);
                 SetMessage($"Builds saved to {output}", MessageType.Info);
             }
             catch (OperationCanceledException)
@@ -219,6 +316,8 @@ namespace Mwm.AndroidStoreBuilds
             }
             finally
             {
+                ReadBuildLog();
+                SetLogPath(null);
                 AssemblyReloadEvents.beforeAssemblyReload -= CancelLocalBuild;
                 EditorApplication.quitting -= CancelLocalBuild;
                 localBuild.Dispose();
@@ -233,6 +332,9 @@ namespace Mwm.AndroidStoreBuilds
         private async void BuildOnGitHub()
         {
             busy = true;
+            busySince = EditorApplication.timeSinceStartup;
+            nextUpdate = busySince;
+            buildLog.Clear();
             link = null;
             message = null;
             ReportProgress(0, "Checking the current branch…");
