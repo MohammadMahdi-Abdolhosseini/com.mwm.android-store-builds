@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.1.11] - 2026-11-30
 
 - Keep version edits in Store Setup until applied, show Gradle and Unity errors inline, and add a clearable log and per-preset elapsed times.
 
@@ -28,7 +28,7 @@
 
 - Stop queued local presets on cancellation and report Unity build cancellation separately from failure.
 - Combine store setup and Android builds in one window with a compact filename preview and inline build status.
-Use with MWM Purchases 0.1.5 for the combined Store Setup window. An active local preset still uses UnityÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢s build dialog for cancellation when available.
+Use with MWM Purchases 0.1.5 for the combined Store Setup window. An active local preset still uses UnityÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢s build dialog for cancellation when available.
 
 ## [0.1.4] - 2026-11-30
 
