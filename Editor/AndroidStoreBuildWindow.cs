@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
+using System.Threading;
+using UnityEditor.SceneManagement;
 using UnityEditor;
 using UnityEngine;
 
@@ -13,8 +14,7 @@ namespace Mwm.AndroidStoreBuilds
         [SerializeField] private int section;
         private Vector2 scroll;
         private bool busy;
-        private bool localBuildRunning;
-        private bool cancelLocalBuild;
+        private static CancellationTokenSource localBuild;
         private float progress;
         private string progressLabel;
         private string message;
@@ -68,7 +68,7 @@ namespace Mwm.AndroidStoreBuilds
                 }
             }
 
-            using (new EditorGUI.DisabledScope(busy || selection == 0))
+            using (new EditorGUI.DisabledScope(busy || localBuild != null || selection == 0))
             {
                 if (GUILayout.Button("Build Locally"))
                     BuildLocally();
@@ -86,11 +86,11 @@ namespace Mwm.AndroidStoreBuilds
 
             if (busy)
                 EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(), progress, progressLabel);
-            if (localBuildRunning)
+            if (localBuild != null)
             {
-                using (new EditorGUI.DisabledScope(cancelLocalBuild))
-                    if (GUILayout.Button("Cancel Remaining Local Builds"))
-                        cancelLocalBuild = true;
+                using (new EditorGUI.DisabledScope(localBuild.IsCancellationRequested))
+                    if (GUILayout.Button("Cancel Local Build"))
+                        CancelLocalBuild();
             }
             if (!string.IsNullOrEmpty(message))
                 EditorGUILayout.HelpBox(message, messageType);
@@ -191,22 +191,22 @@ namespace Mwm.AndroidStoreBuilds
                 SetMessage("Choose a build output folder.", MessageType.Error);
                 return;
             }
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                return;
+            AssetDatabase.SaveAssets();
             var presets = Selected().ToArray();
             busy = true;
-            localBuildRunning = true;
-            cancelLocalBuild = false;
+            localBuild = new CancellationTokenSource();
+            AssemblyReloadEvents.beforeAssemblyReload += CancelLocalBuild;
+            EditorApplication.quitting += CancelLocalBuild;
             message = null;
             link = null;
             try
             {
-                for (int i = 0; i < presets.Length; i++)
-                {
-                    ReportProgress((float)i / presets.Length, $"Building {i + 1} of {presets.Length} · {presets[i].Label}");
-                    await Task.Delay(100);
-                    if (cancelLocalBuild)
-                        throw new OperationCanceledException();
-                    AndroidStoreBuild.Build(presets[i], output, false);
-                }
+                ReportProgress(0, "Preparing local build…");
+                await LocalAndroidBuild.RunAsync(presets, output,
+                    new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)),
+                    localBuild.Token);
                 SetMessage($"Builds saved to {output}", MessageType.Info);
             }
             catch (OperationCanceledException)
@@ -219,11 +219,16 @@ namespace Mwm.AndroidStoreBuilds
             }
             finally
             {
-                localBuildRunning = false;
+                AssemblyReloadEvents.beforeAssemblyReload -= CancelLocalBuild;
+                EditorApplication.quitting -= CancelLocalBuild;
+                localBuild.Dispose();
+                localBuild = null;
                 busy = false;
                 Repaint();
             }
         }
+
+        private static void CancelLocalBuild() => localBuild?.Cancel();
 
         private async void BuildOnGitHub()
         {

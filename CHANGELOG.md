@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Run local Android builds in a separate batch-mode Unity process with in-window progress and cancellation.
+
 ## [0.1.5] - 2026-11-30
 
 - Stop queued local presets on cancellation and report Unity build cancellation separately from failure.

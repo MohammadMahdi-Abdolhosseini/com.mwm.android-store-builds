@@ -6,6 +6,8 @@ Open **Tools > MWM > Store Setup**. Use **Setup** and **Products** to configure 
 
 Select an Android preset and click **Build Locally**. Unity uses the project's configured signing when available. A local build using Android debug signing shows a warning and ends in `-debug-signed.apk` or `-debug-signed.aab`. Artifact names use `<name>_v<version>-<store>-<architecture>` before the signing suffix and extension. The Unity product name is used if **Output name** is blank. Custom-keystore builds have no signing suffix. Choose a new name or move an existing artifact before rebuilding to the same path.
 
+Local builds run in a separate batch-mode Unity process using a temporary copy of the saved Assets, Packages, and ProjectSettings. The Build tab shows the current preset and **Cancel Local Build** stops the worker and skips the remaining presets. Completed artifacts stay in the output folder. Worker logs are written to `Logs/MwmAndroidBuilds` in the original project. The temporary project may need to import assets on startup.
+
 ## GitHub-hosted builds
 
 **Build on GitHub** generates the workflow when missing. Review and commit it, push the current branch, then click again. It pushes a build tag referencing the pushed commit. If the old workflow is already present, move it aside before generating the hosted workflow. Review any custom workflow changes before committing.

@@ -16,6 +16,20 @@ namespace Mwm.AndroidStoreBuilds
             Build(BuildPresets.Get(preset), RequiredEnvironment("MWM_ANDROID_OUTPUT"), true);
         }
 
+        public static void BuildLocalFromCommandLine()
+        {
+            if (!UnityEngine.Application.isBatchMode)
+                throw new BuildFailedException("Run the local build worker in Unity batch mode.");
+
+            PlayerSettings.Android.keystoreName = Environment.GetEnvironmentVariable("MWM_ANDROID_KEYSTORE") ?? "";
+            PlayerSettings.Android.keyaliasName = Environment.GetEnvironmentVariable("MWM_ANDROID_KEY_ALIAS") ?? "";
+            PlayerSettings.Android.keystorePass = Environment.GetEnvironmentVariable("MWM_ANDROID_STORE_PASSWORD") ?? "";
+            PlayerSettings.Android.keyaliasPass = Environment.GetEnvironmentVariable("MWM_ANDROID_KEY_PASSWORD") ?? "";
+
+            Build(BuildPresets.Get(RequiredEnvironment("MWM_ANDROID_PRESET")),
+                RequiredEnvironment("MWM_ANDROID_OUTPUT"), false);
+        }
+
         internal static bool HasLocalKeystore =>
             !string.IsNullOrWhiteSpace(PlayerSettings.Android.keystoreName);
 
