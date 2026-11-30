@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep version edits in Store Setup until applied, show Gradle and Unity errors inline, and add a clearable log and per-preset elapsed times.
+
 ## [0.1.10] - 2026-11-30
 
 - Isolate local Unity build caches by storefront to prevent duplicate Bazaar and Myket billing dependencies when switching presets.

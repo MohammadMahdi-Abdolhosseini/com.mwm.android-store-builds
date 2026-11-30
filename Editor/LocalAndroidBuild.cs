@@ -17,6 +17,7 @@ namespace Mwm.AndroidStoreBuilds
 
         internal static async Task RunAsync(BuildPreset[] presets, string outputFolder, bool cleanBuild,
             IProgress<(float Fraction, string Label)> progress, IProgress<string> logPath,
+            IProgress<(string Label, TimeSpan Elapsed, string Outcome)> completed,
             CancellationToken cancellation)
         {
             string project = Path.GetFullPath(Directory.GetCurrentDirectory());
@@ -68,44 +69,60 @@ namespace Mwm.AndroidStoreBuilds
                     {
                         cancellation.ThrowIfCancellationRequested();
                         var preset = presets[i];
-                        // Unity reuses generated Gradle files. Bazaar and Myket must never share them.
-                        string snapshot = Path.Combine(workerRoot, preset.Store, unityVersion);
-                        if (syncedStores.Add(preset.Store))
+                        var stopwatch = Stopwatch.StartNew();
+                        string outcome = "Failed";
+                        try
                         {
-                            Directory.CreateDirectory(Path.Combine(workerRoot, preset.Store));
-                            BuildWorkerFiles.CheckDirectory(Path.Combine(workerRoot, preset.Store));
-                            SyncWorker(project, snapshot, resolvedPackages, (float)i / presets.Length, progress, cancellation);
+                            // Unity reuses generated Gradle files. Bazaar and Myket must never share them.
+                            string snapshot = Path.Combine(workerRoot, preset.Store, unityVersion);
+                            if (syncedStores.Add(preset.Store))
+                            {
+                                Directory.CreateDirectory(Path.Combine(workerRoot, preset.Store));
+                                BuildWorkerFiles.CheckDirectory(Path.Combine(workerRoot, preset.Store));
+                                SyncWorker(project, snapshot, resolvedPackages, (float)i / presets.Length, progress, cancellation);
+                            }
+
+                            string log = Path.Combine(logs, $"{id}-{preset.Id}.log");
+                            progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length}: {preset.Label}"));
+                            logPath.Report(log);
+                            var start = new ProcessStartInfo(editor)
+                            {
+                                WorkingDirectory = snapshot,
+                                UseShellExecute = false,
+                                CreateNoWindow = true
+                            };
+                            foreach (string arg in new[] { "-batchmode", "-nographics", "-quit", "-projectPath", snapshot,
+                                "-buildTarget", "Android", "-executeMethod", "Mwm.AndroidStoreBuilds.AndroidStoreBuild.BuildLocalFromCommandLine",
+                                "-logFile", log })
+                                start.ArgumentList.Add(arg);
+                            start.EnvironmentVariables["MWM_ANDROID_PRESET"] = preset.Id;
+                            start.EnvironmentVariables["MWM_ANDROID_OUTPUT"] = staging;
+                            start.EnvironmentVariables["MWM_ANDROID_CLEAN_BUILD"] = cleanBuild ? "1" : "0";
+                            start.EnvironmentVariables["MWM_ANDROID_KEYSTORE"] = keystore ?? "";
+                            start.EnvironmentVariables["MWM_ANDROID_KEY_ALIAS"] = alias ?? "";
+                            start.EnvironmentVariables["MWM_ANDROID_STORE_PASSWORD"] = keystorePassword ?? "";
+                            start.EnvironmentVariables["MWM_ANDROID_KEY_PASSWORD"] = aliasPassword ?? "";
+
+                            using var process = Process.Start(start);
+                            using var stop = cancellation.Register(() => StopWorker(process, windows));
+                            process.WaitForExit();
+                            cancellation.ThrowIfCancellationRequested();
+                            string artifact = Path.Combine(staging, filenames[i]);
+                            if (process.ExitCode != 0 || !File.Exists(artifact))
+                                throw new InvalidOperationException($"{preset.Label} failed (Unity exit code {process.ExitCode}).\n" +
+                                    (BuildLogErrors.Read(log) ?? $"Unity did not report a specific error. Log: {log}"));
+                            File.Move(artifact, Path.Combine(output, filenames[i]));
+                            outcome = "Succeeded";
                         }
-
-                        string log = Path.Combine(logs, $"{id}-{preset.Id}.log");
-                        progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length}: {preset.Label}"));
-                        logPath.Report(log);
-                        var start = new ProcessStartInfo(editor)
+                        catch (OperationCanceledException)
                         {
-                            WorkingDirectory = snapshot,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        foreach (string arg in new[] { "-batchmode", "-nographics", "-quit", "-projectPath", snapshot,
-                            "-buildTarget", "Android", "-executeMethod", "Mwm.AndroidStoreBuilds.AndroidStoreBuild.BuildLocalFromCommandLine",
-                            "-logFile", log })
-                            start.ArgumentList.Add(arg);
-                        start.EnvironmentVariables["MWM_ANDROID_PRESET"] = preset.Id;
-                        start.EnvironmentVariables["MWM_ANDROID_OUTPUT"] = staging;
-                        start.EnvironmentVariables["MWM_ANDROID_CLEAN_BUILD"] = cleanBuild ? "1" : "0";
-                        start.EnvironmentVariables["MWM_ANDROID_KEYSTORE"] = keystore ?? "";
-                        start.EnvironmentVariables["MWM_ANDROID_KEY_ALIAS"] = alias ?? "";
-                        start.EnvironmentVariables["MWM_ANDROID_STORE_PASSWORD"] = keystorePassword ?? "";
-                        start.EnvironmentVariables["MWM_ANDROID_KEY_PASSWORD"] = aliasPassword ?? "";
-
-                        using var process = Process.Start(start);
-                        using var stop = cancellation.Register(() => StopWorker(process, windows));
-                        process.WaitForExit();
-                        cancellation.ThrowIfCancellationRequested();
-                        string artifact = Path.Combine(staging, filenames[i]);
-                        if (process.ExitCode != 0 || !File.Exists(artifact))
-                            throw new InvalidOperationException($"{preset.Label} failed (Unity exit code {process.ExitCode}). See {log}");
-                        File.Move(artifact, Path.Combine(output, filenames[i]));
+                            outcome = "Canceled";
+                            throw;
+                        }
+                        finally
+                        {
+                            completed.Report((preset.Label, stopwatch.Elapsed, outcome));
+                        }
                     }
                 }
                 finally
@@ -120,32 +137,32 @@ namespace Mwm.AndroidStoreBuilds
             float fraction, IProgress<(float Fraction, string Label)> progress, CancellationToken cancellation)
         {
             progress.Report((fraction, "Syncing the background Unity project..."));
-        Directory.CreateDirectory(snapshot);
-        BuildWorkerFiles.CheckDirectory(snapshot);
-        string unityLockPath = Path.Combine(snapshot, "Temp", "UnityLockfile");
-        if (File.Exists(unityLockPath))
-        {
-            using var unityLock = File.Open(unityLockPath, FileMode.Open, FileAccess.Read, FileShare.None);
-        }
-        foreach (string folder in new[] { "Assets", "ProjectSettings" })
-            BuildWorkerFiles.Sync(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
+            Directory.CreateDirectory(snapshot);
+            BuildWorkerFiles.CheckDirectory(snapshot);
+            string unityLockPath = Path.Combine(snapshot, "Temp", "UnityLockfile");
+            if (File.Exists(unityLockPath))
+            {
+                using var unityLock = File.Open(unityLockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+            foreach (string folder in new[] { "Assets", "ProjectSettings" })
+                BuildWorkerFiles.Sync(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
 
-        var packageFolders = resolvedPackages.Select(package => package.Name)
-            .Append("packages-lock.json").ToArray();
-        BuildWorkerFiles.Sync(Path.Combine(project, "Packages"), Path.Combine(snapshot, "Packages"),
-            cancellation, packageFolders);
-        // Embedded packages override the original Git and registry references in the manifest.
-        // Include indirect dependencies so their resolution also stays local to the worker.
-        foreach (var package in resolvedPackages)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(package.Path) || !File.Exists(Path.Combine(package.Path, "package.json")))
-                throw new IOException($"Resolved package {package.Name} is missing from disk. Resolve the project packages in Unity before building offline.");
+            var packageFolders = resolvedPackages.Select(package => package.Name)
+                .Append("packages-lock.json").ToArray();
+            BuildWorkerFiles.Sync(Path.Combine(project, "Packages"), Path.Combine(snapshot, "Packages"),
+                cancellation, packageFolders);
+            // Embedded packages override the original Git and registry references in the manifest.
+            // Include indirect dependencies so their resolution also stays local to the worker.
+            foreach (var package in resolvedPackages)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (string.IsNullOrEmpty(package.Path) || !File.Exists(Path.Combine(package.Path, "package.json")))
+                    throw new IOException($"Resolved package {package.Name} is missing from disk. Resolve the project packages in Unity before building offline.");
 
-            progress.Report((fraction, $"Copying resolved package {package.Name}..."));
-            string destination = Path.Combine(snapshot, "Packages", package.Name);
-            BuildWorkerFiles.Sync(package.Path, destination, cancellation);
-        }
+                progress.Report((fraction, $"Copying resolved package {package.Name}..."));
+                string destination = Path.Combine(snapshot, "Packages", package.Name);
+                BuildWorkerFiles.Sync(package.Path, destination, cancellation);
+            }
         }
 
         private static void StopWorker(Process process, bool windows)

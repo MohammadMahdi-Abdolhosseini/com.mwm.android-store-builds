@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -14,6 +15,12 @@ namespace Mwm.AndroidStoreBuilds
         [SerializeField] private int selection = 1;
         [SerializeField] private int section;
         private Vector2 scroll;
+        private string draftVersion;
+        private string draftVersionCode;
+        private string savedVersion;
+        private int savedVersionCode;
+        private bool editVersion;
+        [SerializeField] private List<string> completedBuilds = new();
         private bool busy;
         private static CancellationTokenSource localBuild;
         private const int VisibleLogLines = 6;
@@ -49,21 +56,7 @@ namespace Mwm.AndroidStoreBuilds
             using (new EditorGUI.DisabledScope(busy))
             {
                 DrawBuildSettings();
-                EditorGUI.BeginChangeCheck();
-                string version = EditorGUILayout.DelayedTextField("Version", PlayerSettings.bundleVersion);
-                int versionCode = EditorGUILayout.DelayedIntField("Version Code", PlayerSettings.Android.bundleVersionCode);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    if (string.IsNullOrWhiteSpace(version) || versionCode <= 0)
-                        SetMessage("Enter a version and a positive Android version code.", MessageType.Error);
-                    else
-                    {
-                        PlayerSettings.bundleVersion = version.Trim();
-                        PlayerSettings.Android.bundleVersionCode = versionCode;
-                        AssetDatabase.SaveAssets();
-                        SetMessage("Project version saved. Commit ProjectSettings before building on GitHub.", MessageType.Info);
-                    }
-                }
+                DrawVersionSettings();
             }
 
             using (new EditorGUI.DisabledScope(busy))
@@ -77,7 +70,7 @@ namespace Mwm.AndroidStoreBuilds
                 }
             }
 
-            using (new EditorGUI.DisabledScope(busy || localBuild != null || selection == 0))
+            using (new EditorGUI.DisabledScope(busy || localBuild != null || editVersion || selection == 0))
             {
                 if (GUILayout.Button("Build Locally"))
                     BuildLocally(cleanBuild: false);
@@ -101,7 +94,12 @@ namespace Mwm.AndroidStoreBuilds
             {
                 using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
-                    EditorGUILayout.LabelField("Unity build log", EditorStyles.miniBoldLabel);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.LabelField("Unity build log", EditorStyles.miniBoldLabel);
+                        if (GUILayout.Button("Clear Log", EditorStyles.miniButton, GUILayout.Width(72)))
+                            buildLog.Clear();
+                    }
                     foreach (string line in buildLog)
                         EditorGUILayout.LabelField(line, EditorStyles.miniLabel);
                 }
@@ -114,10 +112,58 @@ namespace Mwm.AndroidStoreBuilds
             }
             if (!string.IsNullOrEmpty(message))
                 EditorGUILayout.HelpBox(message, messageType);
+            foreach (string result in completedBuilds)
+                EditorGUILayout.LabelField(result);
             if (!string.IsNullOrEmpty(link) && GUILayout.Button("Open GitHub Actions"))
                 Application.OpenURL(link);
             if (GUILayout.Button("Open Android Signing Tools"))
                 LocalArtifactSigningWindow.Open();
+        }
+
+        private void DrawVersionSettings()
+        {
+            if (!editVersion)
+                ReadProjectVersion();
+
+            EditorGUI.BeginChangeCheck();
+            draftVersion = EditorGUILayout.TextField("Version", draftVersion);
+            draftVersionCode = EditorGUILayout.TextField("Version Code", draftVersionCode);
+            if (EditorGUI.EndChangeCheck())
+                editVersion = draftVersion != savedVersion ||
+                    draftVersionCode != savedVersionCode.ToString(CultureInfo.InvariantCulture);
+
+            if (!editVersion)
+                return;
+
+            using var row = new EditorGUILayout.HorizontalScope();
+            if (GUILayout.Button("Apply Version"))
+            {
+                if (string.IsNullOrWhiteSpace(draftVersion) ||
+                    !int.TryParse(draftVersionCode, NumberStyles.Integer, CultureInfo.InvariantCulture, out int code) ||
+                    code <= 0)
+                {
+                    SetMessage("Enter a version and a positive Android version code.", MessageType.Error);
+                }
+                else
+                {
+                    PlayerSettings.bundleVersion = draftVersion.Trim();
+                    PlayerSettings.Android.bundleVersionCode = code;
+                    AssetDatabase.SaveAssets();
+                    ReadProjectVersion();
+                    SetMessage("Project version saved. Commit ProjectSettings before building on GitHub.", MessageType.Info);
+                }
+            }
+            if (GUILayout.Button("Revert"))
+                ReadProjectVersion();
+        }
+
+        private void ReadProjectVersion()
+        {
+            savedVersion = PlayerSettings.bundleVersion;
+            savedVersionCode = PlayerSettings.Android.bundleVersionCode;
+            draftVersion = savedVersion;
+            draftVersionCode = savedVersionCode.ToString(CultureInfo.InvariantCulture);
+            editVersion = false;
         }
 
         private void DrawBuildProgress()
@@ -127,7 +173,7 @@ namespace Mwm.AndroidStoreBuilds
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(progressLabel, EditorStyles.miniBoldLabel);
-                GUILayout.Label($"Busy for {(int)duration.TotalMinutes:00}:{duration.Seconds:00}", EditorStyles.miniLabel);
+                GUILayout.Label($"Busy for {FormatDuration(duration)}", EditorStyles.miniLabel);
             }
 
             Rect bar = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
@@ -295,6 +341,7 @@ namespace Mwm.AndroidStoreBuilds
             busySince = EditorApplication.timeSinceStartup;
             nextUpdate = busySince;
             buildLog.Clear();
+            completedBuilds.Clear();
             localBuild = new CancellationTokenSource();
             AssemblyReloadEvents.beforeAssemblyReload += CancelLocalBuild;
             EditorApplication.quitting += CancelLocalBuild;
@@ -305,7 +352,12 @@ namespace Mwm.AndroidStoreBuilds
                 ReportProgress(0, "Preparing local build…");
                 await LocalAndroidBuild.RunAsync(presets, output, cleanBuild,
                     new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)),
-                    new Progress<string>(SetLogPath), localBuild.Token);
+                    new Progress<string>(SetLogPath),
+                    new Progress<(string Label, TimeSpan Elapsed, string Outcome)>(result =>
+                    {
+                        completedBuilds.Add($"{result.Label}: {result.Outcome} in {FormatDuration(result.Elapsed)}");
+                        Repaint();
+                    }), localBuild.Token);
                 SetMessage($"Builds saved to {output}", MessageType.Info);
             }
             catch (OperationCanceledException)
@@ -363,6 +415,9 @@ namespace Mwm.AndroidStoreBuilds
                 if ((selection & (1 << i)) != 0)
                     yield return BuildPresets.All[i];
         }
+
+        private static string FormatDuration(TimeSpan duration) =>
+            $"{(int)duration.TotalMinutes:00}:{duration.Seconds:00}";
 
         private void ReportProgress(float fraction, string label)
         {
