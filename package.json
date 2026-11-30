@@ -1,6 +1,6 @@
 {
   "name": "com.mwm.android-store-builds",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "displayName": "MWM Android Store Builds",
   "description": "Unity Editor and GitHub builds for Bazaar and Myket.",
   "unity": "6000.0"
