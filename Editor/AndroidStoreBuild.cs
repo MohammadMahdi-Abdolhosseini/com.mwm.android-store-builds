@@ -27,7 +27,8 @@ namespace Mwm.AndroidStoreBuilds
             PlayerSettings.Android.keyaliasPass = Environment.GetEnvironmentVariable("MWM_ANDROID_KEY_PASSWORD") ?? "";
 
             Build(BuildPresets.Get(RequiredEnvironment("MWM_ANDROID_PRESET")),
-                RequiredEnvironment("MWM_ANDROID_OUTPUT"), false);
+                RequiredEnvironment("MWM_ANDROID_OUTPUT"), false,
+                cleanBuild: Environment.GetEnvironmentVariable("MWM_ANDROID_CLEAN_BUILD") == "1");
         }
 
         internal static bool HasLocalKeystore =>
@@ -54,7 +55,7 @@ namespace Mwm.AndroidStoreBuilds
             }
         }
 
-        internal static void Build(BuildPreset preset, string folder, bool releaseSigning)
+        internal static void Build(BuildPreset preset, string folder, bool releaseSigning, bool cleanBuild = true)
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
                 throw new BuildFailedException("Switch the active Unity build target to Android.");
@@ -109,7 +110,7 @@ namespace Mwm.AndroidStoreBuilds
                     target = BuildTarget.Android,
                     scenes = scenes,
                     locationPathName = output,
-                    options = UnsignedBuild ? BuildOptions.None : BuildOptions.CleanBuildCache,
+                    options = !UnsignedBuild && cleanBuild ? BuildOptions.CleanBuildCache : BuildOptions.None,
                     extraScriptingDefines = new[] { preset.Store == "bazaar" ? "STORE_BAZAAR" : "STORE_MYKET" }
                 });
                 if (report.summary.result == BuildResult.Cancelled && !releaseSigning && !UnsignedBuild)

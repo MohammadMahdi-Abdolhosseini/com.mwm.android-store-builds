@@ -14,14 +14,14 @@ namespace Mwm.AndroidStoreBuilds
     {
         private const string SnapshotPrefix = ".mwm-android-build-";
 
-        internal static async Task RunAsync(BuildPreset[] presets, string outputFolder,
+        internal static async Task RunAsync(BuildPreset[] presets, string outputFolder, bool cleanBuild,
             IProgress<(float Fraction, string Label)> progress, IProgress<string> logPath,
             CancellationToken cancellation)
         {
             string project = Path.GetFullPath(Directory.GetCurrentDirectory());
-            string parent = Path.GetFullPath(Path.GetTempPath());
+            string workerRoot = Path.Combine(project, "Library", "MwmAndroidWorker");
+            string snapshot = Path.Combine(workerRoot, Application.unityVersion);
             string id = Guid.NewGuid().ToString("N");
-            string snapshot = Path.Combine(parent, SnapshotPrefix + id);
             string output = Path.GetFullPath(outputFolder);
             string staging = Path.Combine(output, SnapshotPrefix + id);
             string editor = EditorApplication.applicationPath;
@@ -46,7 +46,6 @@ namespace Mwm.AndroidStoreBuilds
             await Task.Run(() =>
             {
                 string logs = Path.Combine(project, "Logs", "MwmAndroidBuilds");
-                bool snapshotCreated = false;
                 bool stagingCreated = false;
                 try
                 {
@@ -55,11 +54,25 @@ namespace Mwm.AndroidStoreBuilds
                         if (File.Exists(Path.Combine(output, filename)))
                             throw new IOException($"An artifact already exists at {Path.Combine(output, filename)}.");
 
-                    progress.Report((0, "Preparing a temporary Unity project..."));
+                    progress.Report((0, "Syncing the background Unity project..."));
+                    Directory.CreateDirectory(workerRoot);
+                    BuildWorkerFiles.CheckDirectory(workerRoot);
+                    using var workerLock = new FileStream(Path.Combine(workerRoot, "worker.lock"),
+                        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     Directory.CreateDirectory(snapshot);
-                    snapshotCreated = true;
-                    foreach (string folder in new[] { "Assets", "Packages", "ProjectSettings" })
-                        CopyDirectory(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
+                    BuildWorkerFiles.CheckDirectory(snapshot);
+                    string unityLockPath = Path.Combine(snapshot, "Temp", "UnityLockfile");
+                    if (File.Exists(unityLockPath))
+                    {
+                        using var unityLock = File.Open(unityLockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                    }
+                    foreach (string folder in new[] { "Assets", "ProjectSettings" })
+                        BuildWorkerFiles.Sync(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
+
+                    var packageFolders = resolvedPackages.Select(package => package.Name)
+                        .Append("packages-lock.json").ToArray();
+                    BuildWorkerFiles.Sync(Path.Combine(project, "Packages"), Path.Combine(snapshot, "Packages"),
+                        cancellation, packageFolders);
                     // Embedded packages override the original Git and registry references in the manifest.
                     // Include indirect dependencies so their resolution also stays local to the worker.
                     foreach (var package in resolvedPackages)
@@ -70,7 +83,7 @@ namespace Mwm.AndroidStoreBuilds
 
                         progress.Report((0, $"Copying resolved package {package.Name}..."));
                         string destination = Path.Combine(snapshot, "Packages", package.Name);
-                        CopyDirectory(package.Path, destination, cancellation);
+                        BuildWorkerFiles.Sync(package.Path, destination, cancellation);
                     }
 
                     Directory.CreateDirectory(logs);
@@ -95,6 +108,7 @@ namespace Mwm.AndroidStoreBuilds
                             start.ArgumentList.Add(arg);
                         start.EnvironmentVariables["MWM_ANDROID_PRESET"] = preset.Id;
                         start.EnvironmentVariables["MWM_ANDROID_OUTPUT"] = staging;
+                        start.EnvironmentVariables["MWM_ANDROID_CLEAN_BUILD"] = cleanBuild ? "1" : "0";
                         start.EnvironmentVariables["MWM_ANDROID_KEYSTORE"] = keystore ?? "";
                         start.EnvironmentVariables["MWM_ANDROID_KEY_ALIAS"] = alias ?? "";
                         start.EnvironmentVariables["MWM_ANDROID_STORE_PASSWORD"] = keystorePassword ?? "";
@@ -114,8 +128,6 @@ namespace Mwm.AndroidStoreBuilds
                 {
                     if (stagingCreated)
                         DeleteBuildFolder(output, staging);
-                    if (snapshotCreated)
-                        DeleteBuildFolder(parent, snapshot);
                 }
             }, cancellation);
         }
@@ -142,25 +154,6 @@ namespace Mwm.AndroidStoreBuilds
                     process.Kill();
             }
             catch (InvalidOperationException) when (process.HasExited) { }
-        }
-
-        private static void CopyDirectory(string source, string destination, CancellationToken cancellation)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException($"The local build snapshot cannot copy a linked directory: {source}");
-            Directory.CreateDirectory(destination);
-            foreach (string file in Directory.EnumerateFiles(source))
-            {
-                cancellation.ThrowIfCancellationRequested();
-                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)));
-            }
-            foreach (string directory in Directory.EnumerateDirectories(source))
-            {
-                string name = Path.GetFileName(directory);
-                if (name != ".git")
-                    CopyDirectory(directory, Path.Combine(destination, name), cancellation);
-            }
         }
 
         private static void DeleteBuildFolder(string parent, string folder)

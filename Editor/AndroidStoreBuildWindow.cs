@@ -80,7 +80,9 @@ namespace Mwm.AndroidStoreBuilds
             using (new EditorGUI.DisabledScope(busy || localBuild != null || selection == 0))
             {
                 if (GUILayout.Button("Build Locally"))
-                    BuildLocally();
+                    BuildLocally(cleanBuild: false);
+                if (GUILayout.Button("Clean Build Locally"))
+                    BuildLocally(cleanBuild: true);
                 if (GUILayout.Button("Build on GitHub"))
                     BuildOnGitHub();
             }
@@ -277,7 +279,7 @@ namespace Mwm.AndroidStoreBuilds
             }
         }
 
-        private async void BuildLocally()
+        private async void BuildLocally(bool cleanBuild)
         {
             string output = StoreBuildSettings.instance.outputFolder;
             if (string.IsNullOrWhiteSpace(output))
@@ -301,7 +303,7 @@ namespace Mwm.AndroidStoreBuilds
             try
             {
                 ReportProgress(0, "Preparing local build…");
-                await LocalAndroidBuild.RunAsync(presets, output,
+                await LocalAndroidBuild.RunAsync(presets, output, cleanBuild,
                     new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)),
                     new Progress<string>(SetLogPath), localBuild.Token);
                 SetMessage($"Builds saved to {output}", MessageType.Info);

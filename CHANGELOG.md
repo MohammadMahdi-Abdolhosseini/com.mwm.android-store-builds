@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.9] - 2026-11-30
+
+- Reuse the local batch worker and its Unity caches, sync changed inputs, and offer a clean build action.
+
 ## [0.1.8] - 2026-11-30
 
 - Reuse the open project's resolved Unity packages in the batch worker for offline local builds.
