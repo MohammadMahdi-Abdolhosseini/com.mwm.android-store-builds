@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.1.5] - 2026-11-30
 
 - Stop queued local presets on cancellation and report Unity build cancellation separately from failure.
 - Combine store setup and Android builds in one window with a compact filename preview and inline build status.
+Use with MWM Purchases 0.1.5 for the combined Store Setup window. An active local preset still uses Unity’s build dialog for cancellation when available.
 
 ## [0.1.4] - 2026-11-30
 
