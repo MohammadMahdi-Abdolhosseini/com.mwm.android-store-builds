@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -20,7 +21,7 @@ namespace Mwm.AndroidStoreBuilds
         {
             string project = Path.GetFullPath(Directory.GetCurrentDirectory());
             string workerRoot = Path.Combine(project, "Library", "MwmAndroidWorker");
-            string snapshot = Path.Combine(workerRoot, Application.unityVersion);
+            string unityVersion = Application.unityVersion;
             string id = Guid.NewGuid().ToString("N");
             string output = Path.GetFullPath(outputFolder);
             string staging = Path.Combine(output, SnapshotPrefix + id);
@@ -54,38 +55,12 @@ namespace Mwm.AndroidStoreBuilds
                         if (File.Exists(Path.Combine(output, filename)))
                             throw new IOException($"An artifact already exists at {Path.Combine(output, filename)}.");
 
-                    progress.Report((0, "Syncing the background Unity project..."));
+                    progress.Report((0, "Preparing the background Unity project..."));
                     Directory.CreateDirectory(workerRoot);
                     BuildWorkerFiles.CheckDirectory(workerRoot);
                     using var workerLock = new FileStream(Path.Combine(workerRoot, "worker.lock"),
                         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                    Directory.CreateDirectory(snapshot);
-                    BuildWorkerFiles.CheckDirectory(snapshot);
-                    string unityLockPath = Path.Combine(snapshot, "Temp", "UnityLockfile");
-                    if (File.Exists(unityLockPath))
-                    {
-                        using var unityLock = File.Open(unityLockPath, FileMode.Open, FileAccess.Read, FileShare.None);
-                    }
-                    foreach (string folder in new[] { "Assets", "ProjectSettings" })
-                        BuildWorkerFiles.Sync(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
-
-                    var packageFolders = resolvedPackages.Select(package => package.Name)
-                        .Append("packages-lock.json").ToArray();
-                    BuildWorkerFiles.Sync(Path.Combine(project, "Packages"), Path.Combine(snapshot, "Packages"),
-                        cancellation, packageFolders);
-                    // Embedded packages override the original Git and registry references in the manifest.
-                    // Include indirect dependencies so their resolution also stays local to the worker.
-                    foreach (var package in resolvedPackages)
-                    {
-                        cancellation.ThrowIfCancellationRequested();
-                        if (string.IsNullOrEmpty(package.Path) || !File.Exists(Path.Combine(package.Path, "package.json")))
-                            throw new IOException($"Resolved package {package.Name} is missing from disk. Resolve the project packages in Unity before building offline.");
-
-                        progress.Report((0, $"Copying resolved package {package.Name}..."));
-                        string destination = Path.Combine(snapshot, "Packages", package.Name);
-                        BuildWorkerFiles.Sync(package.Path, destination, cancellation);
-                    }
-
+                    var syncedStores = new HashSet<string>(StringComparer.Ordinal);
                     Directory.CreateDirectory(logs);
                     Directory.CreateDirectory(staging);
                     stagingCreated = true;
@@ -93,6 +68,15 @@ namespace Mwm.AndroidStoreBuilds
                     {
                         cancellation.ThrowIfCancellationRequested();
                         var preset = presets[i];
+                        // Unity reuses generated Gradle files. Bazaar and Myket must never share them.
+                        string snapshot = Path.Combine(workerRoot, preset.Store, unityVersion);
+                        if (syncedStores.Add(preset.Store))
+                        {
+                            Directory.CreateDirectory(Path.Combine(workerRoot, preset.Store));
+                            BuildWorkerFiles.CheckDirectory(Path.Combine(workerRoot, preset.Store));
+                            SyncWorker(project, snapshot, resolvedPackages, (float)i / presets.Length, progress, cancellation);
+                        }
+
                         string log = Path.Combine(logs, $"{id}-{preset.Id}.log");
                         progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length}: {preset.Label}"));
                         logPath.Report(log);
@@ -130,6 +114,38 @@ namespace Mwm.AndroidStoreBuilds
                         DeleteBuildFolder(output, staging);
                 }
             }, cancellation);
+        }
+
+        private static void SyncWorker(string project, string snapshot, (string Name, string Path)[] resolvedPackages,
+            float fraction, IProgress<(float Fraction, string Label)> progress, CancellationToken cancellation)
+        {
+            progress.Report((fraction, "Syncing the background Unity project..."));
+        Directory.CreateDirectory(snapshot);
+        BuildWorkerFiles.CheckDirectory(snapshot);
+        string unityLockPath = Path.Combine(snapshot, "Temp", "UnityLockfile");
+        if (File.Exists(unityLockPath))
+        {
+            using var unityLock = File.Open(unityLockPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+        foreach (string folder in new[] { "Assets", "ProjectSettings" })
+            BuildWorkerFiles.Sync(Path.Combine(project, folder), Path.Combine(snapshot, folder), cancellation);
+
+        var packageFolders = resolvedPackages.Select(package => package.Name)
+            .Append("packages-lock.json").ToArray();
+        BuildWorkerFiles.Sync(Path.Combine(project, "Packages"), Path.Combine(snapshot, "Packages"),
+            cancellation, packageFolders);
+        // Embedded packages override the original Git and registry references in the manifest.
+        // Include indirect dependencies so their resolution also stays local to the worker.
+        foreach (var package in resolvedPackages)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(package.Path) || !File.Exists(Path.Combine(package.Path, "package.json")))
+                throw new IOException($"Resolved package {package.Name} is missing from disk. Resolve the project packages in Unity before building offline.");
+
+            progress.Report((fraction, $"Copying resolved package {package.Name}..."));
+            string destination = Path.Combine(snapshot, "Packages", package.Name);
+            BuildWorkerFiles.Sync(package.Path, destination, cancellation);
+        }
         }
 
         private static void StopWorker(Process process, bool windows)
