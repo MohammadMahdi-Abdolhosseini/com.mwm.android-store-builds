@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Skip build-log polling when no log path is available and reset transient build state on Editor reload.
+
 ## [0.1.11] - 2026-11-30
 
 - Keep version edits in Store Setup until applied, show Gradle and Unity errors inline, and add a clearable log and per-preset elapsed times.

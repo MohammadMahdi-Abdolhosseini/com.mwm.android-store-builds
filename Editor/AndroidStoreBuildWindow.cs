@@ -21,14 +21,14 @@ namespace Mwm.AndroidStoreBuilds
         private int savedVersionCode;
         private bool editVersion;
         [SerializeField] private List<string> completedBuilds = new();
-        private bool busy;
+        [NonSerialized] private bool busy;
         private static CancellationTokenSource localBuild;
         private const int VisibleLogLines = 6;
         private const int LogLinesPerPoll = 256;
         private const double RepaintInterval = 0.1;
         private readonly Queue<string> buildLog = new();
         private StreamReader logReader;
-        private string activeLogPath;
+        [NonSerialized] private string activeLogPath;
         private double busySince;
         private double nextUpdate;
         private float progress;
@@ -207,7 +207,7 @@ namespace Mwm.AndroidStoreBuilds
 
         private void ReadBuildLog()
         {
-            if (activeLogPath == null)
+            if (string.IsNullOrWhiteSpace(activeLogPath))
                 return;
 
             try
