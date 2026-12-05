@@ -1,26 +1,25 @@
 ---
 name: mwm-android-store-builds
-description: Use when adopting com.mwm.android-store-builds for Bazaar or Myket Android APK/AAB builds from Unity or GitHub Actions.
+description: Use when building or diagnosing Unity Bazaar and Myket APKs or AABs locally or through GitHub Actions.
 ---
 
-# MWM android store builds
+# MWM Android Store Builds
 
-## Implementations
+## How to use
 
-Open **Tools > MWM > Store Setup** after switching to Android. Choose the correct artifact and ABI preset and confirm enabled scenes and signing. For CI use the documented GitHub-hosted runner and game-owned workflow.
+Switch to Android and open **Tools > MWM > Store Setup > Build**. Choose an output folder and the storefront, artifact type, and ABI presets. Edit the version and version code, click **Apply Version**, and check **Filenames** before building. Setup and Products are available with MWM Purchases installed.
+
+## Implementation
+
+- Use **Build Locally** to run the selected presets in the background. Each storefront has its own synced worker and Unity cache. Use **Clean Build Locally** to bypass the incremental player build cache while retaining imports. Read inline errors and the full logs in `Logs/MwmAndroidBuilds`. Canceling skips the remaining presets and keeps completed artifacts.
+- For GitHub builds, generate the workflow from Store Setup, review and commit it in the game repo, and push the branch before triggering the build tag. Configure Unity activation and access to any private dependencies. Download the unsigned artifact and build identity, then use **Android Signing Tools** to verify the keystore and sign locally.
 
 ## Best practices
 
-Compare existing Android build tooling and Gradle hooks before adopting. Keep package ID, version, signing and billing keys game-owned. Check that the selected storefront matches scripts, Gradle dependencies and the target marketplace.
+Keep app ID, versioning, enabled scenes, and signing in the game. Resolve Unity packages before offline builds and verify the Editor license, Android toolchain, and Gradle cache are ready. Keep store-specific billing dependencies isolated. Identify debug-signed artifacts by their suffix and select a different output path or move an existing artifact before rebuilding to the same filename. For repeated Editor log errors, check the installed package revision and the full worker log for the actual build result.
 
-## Verify the integration
+## Verify
 
-Verify version code, ABI, scenes, signing and the billing libraries in each built artifact.
+Build each shipped preset and inspect package ID, version code, enabled scenes, ABI, signing, store scripting symbol, and resolved billing libraries in the artifact.
 
-## Use cases
-
-Build both storefront variants from the Editor. Reproduce a flavor in GitHub Actions using the game-owned workflow and signing configuration.
-
-For complete setup and dependency details, read README.md and package.json from the installed package or its matching Git tag. Check the project manifest and lockfile for the revision actually in use.
-
-Download the unsigned workflow artifact and its build identity file. Verify the keystore and sign locally through Store Setup. Local debug-signed outputs include the debug signing suffix.
+For exact dependencies and supported versions, check the installed package's README and package.json and match them to the project's manifest and lockfile.
