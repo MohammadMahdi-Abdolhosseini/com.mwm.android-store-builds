@@ -19,3 +19,9 @@ The hosted job uses GameCI on Linux. Set the Unity activation secrets appropriat
 Download and extract the `-unsigned` artifact from its Actions run. To sign it locally, open **Android Signing Tools**, select the unsigned APK or AAB, and enter your local keystore credentials. The tool checks the Android package ID, version and version code against the local project, verifies the resulting signature, and writes a copy with the `-unsigned` suffix removed. **Verify Keystore** tests the credentials with a disposable signed archive and shows the certificate fingerprint.
 
 [GameCI build configuration](https://game.ci/docs/github/builder/)
+
+## Adoption guide
+
+If the Build window has no log path yet, it now waits without polling. When diagnosing a failure, check the per-store worker log and use **Clean Build Locally** to bypass the incremental player build cache.
+
+See the [package skill](.agents/skills/mwm-android-store-builds/SKILL.md) for implementation, migration, and verification guidance.

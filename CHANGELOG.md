@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [0.1.12] - 2026-12-05
+
+- Update the README and package adoption skill.
 
 - Skip build-log polling when no log path is available and reset transient build state on Editor reload.
 
