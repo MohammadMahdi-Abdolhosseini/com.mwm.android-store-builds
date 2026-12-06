@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEngine;
 
 namespace Mwm.AndroidStoreBuilds
 {
@@ -87,7 +89,8 @@ namespace Mwm.AndroidStoreBuilds
             try
             {
                 var defines = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.Android).Split(';');
-                if (defines.Contains(preset.Store == "bazaar" ? "STORE_MYKET" : "STORE_BAZAAR"))
+                if (defines.Any(define => define.Trim().StartsWith("STORE_", StringComparison.Ordinal) &&
+                        !preset.ScriptingDefines.Contains(define.Trim())))
                     throw new BuildFailedException("Remove the conflicting Android store scripting symbol from Player Settings.");
 
                 Environment.SetEnvironmentVariable(storeVariable, preset.Store);
@@ -111,16 +114,30 @@ namespace Mwm.AndroidStoreBuilds
                     scenes = scenes,
                     locationPathName = output,
                     options = !UnsignedBuild && cleanBuild ? BuildOptions.CleanBuildCache : BuildOptions.None,
-                    extraScriptingDefines = new[] { preset.Store == "bazaar" ? "STORE_BAZAAR" : "STORE_MYKET" }
+                    extraScriptingDefines = preset.ScriptingDefines
                 });
                 if (report.summary.result == BuildResult.Cancelled && !releaseSigning && !UnsignedBuild)
                     throw new OperationCanceledException();
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new BuildFailedException($"{preset.Label} failed with {report.summary.result}.");
 
-                VerifyArchitectures(output, preset);
-                if (releaseSigning)
-                    VerifyBilling(output, preset);
+                VerifyArtifact(output, preset, !UnsignedBuild);
+                string contextJson = JsonUtility.ToJson(new BuildContext
+                {
+                    preset = preset.Id,
+                    store = preset.Store,
+                    applicationId = PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android),
+                    version = PlayerSettings.bundleVersion,
+                    versionCode = PlayerSettings.Android.bundleVersionCode,
+                    unityVersion = Application.unityVersion,
+                    scenes = scenes,
+                    scriptingDefines = defines.Concat(preset.ScriptingDefines).Where(value => value.Length > 0)
+                        .Distinct(StringComparer.Ordinal).ToArray()
+                });
+                if (UnsignedBuild)
+                    File.WriteAllText(Path.Combine(folder, "build-context.json"), contextJson);
+                else
+                    Debug.Log($"Verified Android artifact {Path.GetFileName(output)}\n{contextJson}");
             }
             finally
             {
@@ -138,29 +155,63 @@ namespace Mwm.AndroidStoreBuilds
             }
         }
 
-        private static void VerifyBilling(string path, BuildPreset preset)
+        [Serializable]
+        internal sealed class BuildContext
         {
-            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(
-                "Packages/com.mwm.android-store-builds/Editor/Verify-AndroidStoreArtifact.ps1");
-            if (package == null)
-                throw new BuildFailedException("Could not locate the Android artifact verifier.");
+            public string preset;
+            public string store;
+            public string applicationId;
+            public string version;
+            public int versionCode;
+            public string unityVersion;
+            public string[] scenes;
+            public string[] scriptingDefines;
+        }
+
+        [Serializable]
+        internal sealed class BillingRule
+        {
+            public string id;
+            public string storeId;
+            public string[] dex;
+            public string[] permissions;
+            public bool expected;
+        }
+
+        [Serializable]
+        internal sealed class BillingRules
+        {
+            public BillingRule[] rules;
+        }
+
+        internal static void VerifyArtifact(string path, BuildPreset preset, bool signed, string certificate = null)
+        {
+            if (Path.GetExtension(path) != preset.Extension)
+                throw new BuildFailedException($"{preset.Label} requires a {preset.Extension} artifact.");
+            VerifyArchitectures(path, preset);
             var installed = UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages();
-            string billing = installed.Any(entry => entry.name == "com.mwm.purchases." + preset.Store)
-                ? preset.Store : "none";
-            using var process = new System.Diagnostics.Process
+            var rules = new List<BillingRule>();
+            foreach (var entry in installed)
             {
-                StartInfo = new System.Diagnostics.ProcessStartInfo("pwsh") { UseShellExecute = false, CreateNoWindow = true }
-            };
-            string tools = Path.Combine(EditorApplication.applicationContentsPath, "PlaybackEngines", "AndroidPlayer");
-            process.StartInfo.EnvironmentVariables["JAVA_HOME"] = Path.Combine(tools, "OpenJDK");
-            var script = Path.Combine(package.resolvedPath, "Editor", "Verify-AndroidStoreArtifact.ps1");
-            foreach (string argument in new[] { "-NoProfile", "-File", script, "-Store", preset.Store,
-                "-Billing", billing, "-Artifact", path, "-AndroidTools", tools })
-                process.StartInfo.ArgumentList.Add(argument);
-            process.Start();
-            process.WaitForExit();
-            if (process.ExitCode != 0)
-                throw new BuildFailedException($"Android artifact billing verification failed with exit code {process.ExitCode}.");
+                string descriptor = Path.Combine(entry.resolvedPath, "Editor", "MwmAndroidBillingVerifier.json");
+                if (!File.Exists(descriptor))
+                    continue;
+                var rule = JsonUtility.FromJson<BillingRule>(File.ReadAllText(descriptor));
+                if (rule == null || string.IsNullOrEmpty(rule.id) || string.IsNullOrEmpty(rule.storeId) ||
+                    rule.dex == null || rule.dex.Length == 0 || rule.dex.Any(string.IsNullOrWhiteSpace) ||
+                    rule.permissions == null || rule.permissions.Length == 0 || rule.permissions.Any(string.IsNullOrWhiteSpace) ||
+                    rules.Any(existing => existing.id == rule.id))
+                    throw new BuildFailedException($"Invalid or duplicate billing verifier in {entry.name}.");
+                rule.expected = rule.id == preset.BillingVerifierId;
+                if (rule.expected && rule.storeId != preset.Store)
+                    throw new BuildFailedException($"Billing verifier '{rule.id}' belongs to '{rule.storeId}'.");
+                rules.Add(rule);
+            }
+            if (!string.IsNullOrEmpty(preset.BillingVerifierId) && !rules.Any(rule => rule.expected) &&
+                (File.Exists(BuildPresets.CatalogPath) || installed.Any(entry => entry.name == "com.mwm.purchases." + preset.Store)))
+                throw new BuildFailedException($"Install billing verifier '{preset.BillingVerifierId}' for '{preset.Id}'.");
+
+            AndroidArtifactVerifier.Verify(path, preset.Bundle, signed, certificate, rules);
         }
 
         private static void VerifyArchitectures(string path, BuildPreset preset)

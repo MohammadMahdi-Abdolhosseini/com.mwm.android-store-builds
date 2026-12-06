@@ -3,7 +3,7 @@ run-name: Android build ${{ github.ref_name }}
 on:
   push:
     tags:
-      - 'mwm-android-build/**'
+      - 'mwm-android-build-v2/**'
 
 permissions:
   contents: read
@@ -17,18 +17,31 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.presets.outputs.matrix }}
+    env:
+      MWM_PROJECT_PATH: '__MWM_PROJECT_PATH__'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - id: presets
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -cnotmatch '^mwm-android-build/([1-9a-f])-[0-9a-f]{32}$') {
+          if ($env:GITHUB_REF_NAME -cnotmatch '^mwm-android-build-v2/([a-z0-9-]+(?:\+[a-z0-9-]+)*)/[0-9a-f]{32}$') {
             throw 'Invalid build tag.'
           }
-          $mask = [Convert]::ToInt32($Matches[1], 16)
-          $names = @('bazaar-aab', 'bazaar-apk-arm64', 'myket-apk-arm64', 'myket-apk-armv7')
-          $selected = @(for ($i = 0; $i -lt $names.Count; $i++) {
-            if ($mask -band (1 -shl $i)) { $names[$i] }
-          })
+          $selection = $Matches[1]
+          if ($selection.Length -gt 240) { throw 'Too many preset IDs in build tag.' }
+          $selected = @($selection.Split('+'))
+          if (@($selected | Sort-Object -Unique).Count -ne $selected.Count) { throw 'Duplicate preset ID.' }
+          $path = Join-Path $env:MWM_PROJECT_PATH 'ProjectSettings/MwmAndroidBuildPresets.json'
+          $catalog = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($catalog.schemaVersion -ne 1 -or !$catalog.presets) { throw 'Invalid Android preset catalog.' }
+          foreach ($id in $selected) {
+            if ($id -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$' -or @($catalog.presets | Where-Object id -CEQ $id).Count -ne 1) {
+              throw "Unknown or ambiguous Android preset '$id'."
+            }
+          }
           "matrix=$(ConvertTo-Json -Compress -InputObject $selected)" >> $env:GITHUB_OUTPUT
 
   build:
@@ -98,24 +111,9 @@ jobs:
           $files = @(Get-ChildItem $output -File | Where-Object Extension -in '.apk', '.aab')
           if ($files.Count -ne 1) { throw 'Expected exactly one Android artifact.' }
           $file = $files[0]
-          if ($file.Extension -eq '.apk') {
-            $signer = Get-ChildItem (Join-Path $env:ANDROID_HOME 'build-tools') -Directory |
-              Sort-Object { if ($_.Name -match '^\d+\.\d+\.\d+$') { [version]$_.Name } else { [version]'0.0' } } -Descending |
-              ForEach-Object { Join-Path $_.FullName apksigner } |
-              Where-Object { Test-Path $_ } | Select-Object -First 1
-            if (!$signer) { throw 'Android SDK apksigner is required to check the unsigned APK.' }
-            $verification = & $signer verify --print-certs $file.FullName 2>&1
-            if ($LASTEXITCODE -eq 0 -or ($verification -join "`n") -notmatch 'Missing META-INF/MANIFEST.MF') {
-              throw 'Expected a valid APK archive without an Android signature.'
-            }
-          } else {
-            $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
-            try {
-              if ($archive.Entries.FullName -match '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$') {
-                throw 'The bundle is already signed.'
-              }
-            } finally { $archive.Dispose() }
-          }
+          $contextPath = Join-Path $output 'build-context.json'
+          $context = Get-Content -LiteralPath $contextPath -Raw | ConvertFrom-Json
+          if ($context.preset -cne '${{ matrix.preset }}') { throw 'Build context has the wrong preset.' }
           @{
             commit = $env:GITHUB_SHA
             runId = $env:GITHUB_RUN_ID
@@ -123,7 +121,9 @@ jobs:
             filename = $file.Name
             sha256 = (Get-FileHash $file.FullName -Algorithm SHA256).Hash
             preset = '${{ matrix.preset }}'
-          } | ConvertTo-Json | Set-Content (Join-Path $output 'build-identity.json')
+            context = $context
+          } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $output 'build-identity.json')
+          Remove-Item -LiteralPath $contextPath
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-${{ matrix.preset }}

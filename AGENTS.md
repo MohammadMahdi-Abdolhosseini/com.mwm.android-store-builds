@@ -2,7 +2,7 @@
 
 ## Use in a game
 
-Install the package, switch the Editor target to Android, and open **Tools > MWM > Android Store Builds**. Select the target preset and use **Build Locally** with the game's signing and enabled scenes. For CI, follow the README to configure the self-hosted runner and signing secrets, then commit the generated workflow in the game repo. See [README.md](README.md) and [package.json](package.json) for installation and dependencies.
+Install the package, switch to Android, and open **Tools > MWM > Store Setup**. In **Build**, select a preset and use **Build Locally** with the game's signing and enabled scenes. For CI, commit the game-owned preset catalog and generated workflow. Configure GameCI activation and use local signing for its unsigned artifacts. See [README.md](README.md) and [package.json](package.json) for installation and dependencies.
 
 ## Functional gaps and adoption work
 

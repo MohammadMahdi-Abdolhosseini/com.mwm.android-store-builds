@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "presets": [
+    { "id": "bazaar-aab", "label": "Bazaar AAB (ARM64 + ARMv7)", "storeId": "bazaar", "format": "aab", "abis": ["arm64-v8a", "armeabi-v7a"], "scriptingDefines": ["STORE_BAZAAR"], "billingVerifierId": "bazaar" },
+    { "id": "bazaar-apk-arm64", "label": "Bazaar APK (ARM64)", "storeId": "bazaar", "format": "apk", "abis": ["arm64-v8a"], "scriptingDefines": ["STORE_BAZAAR"], "billingVerifierId": "bazaar" },
+    { "id": "myket-apk-arm64", "label": "Myket APK (ARM64)", "storeId": "myket", "format": "apk", "abis": ["arm64-v8a"], "scriptingDefines": ["STORE_MYKET"], "billingVerifierId": "myket" },
+    { "id": "myket-apk-armv7", "label": "Myket APK (ARMv7)", "storeId": "myket", "format": "apk", "abis": ["armeabi-v7a"], "scriptingDefines": ["STORE_MYKET"], "billingVerifierId": "myket" }
+  ]
+}

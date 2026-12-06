@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -30,6 +29,8 @@ namespace Mwm.AndroidStoreBuilds
             bool windows = Application.platform == RuntimePlatform.WindowsEditor;
             var settings = StoreBuildSettings.instance;
             var filenames = presets.Select(preset => settings.FileName(preset, AndroidStoreBuild.LocalSigningSuffix)).ToArray();
+            if (filenames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != filenames.Length)
+                throw new IOException("Selected Android presets would write to the same artifact filename.");
             string keystore = PlayerSettings.Android.keystoreName;
             if (!string.IsNullOrWhiteSpace(keystore) && !Path.IsPathRooted(keystore))
             {
@@ -61,7 +62,6 @@ namespace Mwm.AndroidStoreBuilds
                     BuildWorkerFiles.CheckDirectory(workerRoot);
                     using var workerLock = new FileStream(Path.Combine(workerRoot, "worker.lock"),
                         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                    var syncedStores = new HashSet<string>(StringComparer.Ordinal);
                     Directory.CreateDirectory(logs);
                     Directory.CreateDirectory(staging);
                     stagingCreated = true;
@@ -73,14 +73,12 @@ namespace Mwm.AndroidStoreBuilds
                         string outcome = "Failed";
                         try
                         {
-                            // Unity reuses generated Gradle files. Bazaar and Myket must never share them.
-                            string snapshot = Path.Combine(workerRoot, preset.Store, unityVersion);
-                            if (syncedStores.Add(preset.Store))
-                            {
-                                Directory.CreateDirectory(Path.Combine(workerRoot, preset.Store));
-                                BuildWorkerFiles.CheckDirectory(Path.Combine(workerRoot, preset.Store));
-                                SyncWorker(project, snapshot, resolvedPackages, (float)i / presets.Length, progress, cancellation);
-                            }
+                            // Unity can reuse generated Gradle files, so each preset owns its cache.
+                            string presetRoot = Path.Combine(workerRoot, preset.Id);
+                            Directory.CreateDirectory(presetRoot);
+                            BuildWorkerFiles.CheckDirectory(presetRoot);
+                            string snapshot = Path.Combine(presetRoot, unityVersion);
+                            SyncWorker(project, snapshot, resolvedPackages, (float)i / presets.Length, progress, cancellation);
 
                             string log = Path.Combine(logs, $"{id}-{preset.Id}.log");
                             progress.Report(((float)i / presets.Length, $"Building {i + 1} of {presets.Length}: {preset.Label}"));

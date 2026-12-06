@@ -1,9 +1,9 @@
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -13,6 +13,8 @@ namespace Mwm.AndroidStoreBuilds
     internal sealed class LocalArtifactSigningWindow : EditorWindow
     {
         private string artifact = "";
+        private string presetId = "";
+        private string expectedCommit = "";
         private string keystore = "";
         private string alias = "";
         private string storePassword = "";
@@ -25,6 +27,8 @@ namespace Mwm.AndroidStoreBuilds
         private void OnGUI()
         {
             DrawFile("Unsigned APK or AAB", ref artifact);
+            presetId = EditorGUILayout.TextField("Expected preset ID", presetId);
+            expectedCommit = EditorGUILayout.TextField("Expected Git commit", expectedCommit);
             DrawFile("Local keystore", ref keystore);
             alias = EditorGUILayout.TextField("Key alias", alias);
             storePassword = EditorGUILayout.PasswordField("Keystore password", storePassword);
@@ -119,6 +123,10 @@ namespace Mwm.AndroidStoreBuilds
                 throw new InvalidOperationException("Select an unsigned APK or AAB.");
             string android = AndroidTools;
             string jdk = Path.Combine(android, "OpenJDK", "bin");
+            var preset = BuildPresets.Get(presetId.Trim());
+            VerifyIdentity(preset);
+            AndroidStoreBuild.VerifyArtifact(artifact, preset, signed: false);
+            string expectedCertificate = Certificate(jdk).Replace(":", "");
             string tools = Directory.GetDirectories(Path.Combine(android, "SDK", "build-tools"))
                 .OrderByDescending(path => Version.TryParse(Path.GetFileName(path), out var version) ? version : new Version())
                 .First(path => File.Exists(Path.Combine(path, "lib", "apksigner.jar")));
@@ -131,41 +139,28 @@ namespace Mwm.AndroidStoreBuilds
                 stem.Substring(0, stem.Length - unsignedSuffix.Length) + extension);
             if (File.Exists(output))
                 throw new IOException("A signed output already exists. Move it before signing again.");
-            string candidate = output + ".tmp";
+            string candidate = Path.Combine(Path.GetDirectoryName(output), $".mwm-sign-{Guid.NewGuid():N}{extension}");
             try
             {
                 if (extension == ".apk")
                 {
-                    string badging = Run(Executable(tools, "aapt"), false, "dump", "badging", artifact);
-                    VerifyManifest(badging, "versionCode='", "versionName='", "name='");
                     string jar = Path.Combine(tools, "lib", "apksigner.jar");
                     string java = Executable(jdk, "java");
                     Run(java, true, "-jar", jar, "sign", "--ks", keystore, "--ks-key-alias", alias,
                         "--ks-pass", "env:MWM_STORE_PASSWORD", "--key-pass", "env:MWM_KEY_PASSWORD",
                         "--out", candidate, artifact);
-                    string verified = Run(java, false, "-jar", jar, "verify", "--print-certs", candidate);
-                    string fingerprint = Regex.Match(verified, @"certificate SHA-256 digest:\s*([a-fA-F0-9]+)").Groups[1].Value;
-                    if (string.IsNullOrEmpty(fingerprint))
-                        throw new InvalidOperationException("APK verification did not return a signing certificate.");
-                    message = $"Signed with SHA-256 certificate {fingerprint}.";
                 }
                 else if (extension == ".aab")
                 {
-                    string bundletool = Directory.GetFiles(Path.Combine(android, "Tools"), "bundletool-all-*.jar").First();
-                    string manifest = Run(Executable(jdk, "java"), false, "-jar", bundletool, "dump", "manifest",
-                        "--bundle=" + artifact, "--module=base");
-                    VerifyManifest(manifest, "android:versionCode=\"", "android:versionName=\"", "package=\"");
                     string jarsigner = Executable(jdk, "jarsigner");
                     Run(jarsigner, true, "-keystore", keystore, "-storepass:env", "MWM_STORE_PASSWORD",
                         "-keypass:env", "MWM_KEY_PASSWORD", "-signedjar", candidate, artifact, alias);
-                    string verified = Run(jarsigner, false, "-J-Duser.language=en", "-verify", candidate);
-                    if (!verified.Contains("jar verified."))
-                        throw new InvalidOperationException("AAB signature verification failed.");
-                    message = $"Signed with SHA-256 certificate {Certificate(jdk)}.";
                 }
                 else throw new InvalidOperationException("Select an APK or AAB.");
+                VerifyIdentity(preset);
+                AndroidStoreBuild.VerifyArtifact(candidate, preset, signed: true, expectedCertificate);
                 File.Move(candidate, output);
-                message += $" Saved to {output}";
+                message = $"Signed with SHA-256 certificate {expectedCertificate}. Saved to {output}";
             }
             finally
             {
@@ -177,14 +172,40 @@ namespace Mwm.AndroidStoreBuilds
         private static string Executable(string folder, string name) =>
             Path.Combine(folder, Application.platform == RuntimePlatform.WindowsEditor ? name + ".exe" : name);
 
-        private static void VerifyManifest(string manifest, string versionCodePrefix, string versionPrefix, string idPrefix)
+        [Serializable]
+        private sealed class BuildIdentity
         {
-            string code = PlayerSettings.Android.bundleVersionCode.ToString(CultureInfo.InvariantCulture);
-            string id = PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android);
-            bool Matches(string prefix, string value) => manifest.Contains(prefix + value + prefix.Last());
-            if (!Matches(idPrefix, id) || !Matches(versionPrefix, PlayerSettings.bundleVersion) ||
-                !Matches(versionCodePrefix, code))
-                throw new InvalidOperationException("The artifact package ID, version, or version code differs from this project.");
+            public string commit;
+            public string preset;
+            public string filename;
+            public string sha256;
+            public AndroidStoreBuild.BuildContext context;
+        }
+
+        private void VerifyIdentity(BuildPreset preset)
+        {
+            string commit = expectedCommit.Trim();
+            if (!Regex.IsMatch(commit, @"\A[0-9a-fA-F]{40}\z"))
+                throw new InvalidOperationException("Enter the full Git commit from the intended Actions run.");
+            string identityPath = Path.Combine(Path.GetDirectoryName(artifact), "build-identity.json");
+            if (!File.Exists(identityPath))
+                throw new InvalidOperationException("Keep build-identity.json beside the extracted artifact.");
+            var identity = JsonUtility.FromJson<BuildIdentity>(File.ReadAllText(identityPath));
+            if (identity?.context == null || !string.Equals(identity.commit, commit, StringComparison.OrdinalIgnoreCase) ||
+                identity.preset != preset.Id || identity.context.preset != preset.Id || identity.context.store != preset.Store ||
+                identity.filename != Path.GetFileName(artifact) || identity.context.version != PlayerSettings.bundleVersion ||
+                identity.context.versionCode != PlayerSettings.Android.bundleVersionCode ||
+                identity.context.applicationId != PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android) ||
+                identity.context.scenes == null || !identity.context.scenes.SequenceEqual(
+                    EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path)) ||
+                identity.context.scriptingDefines == null || preset.ScriptingDefines.Except(identity.context.scriptingDefines).Any())
+                throw new InvalidOperationException("The artifact identity differs from the intended commit, preset, or game settings.");
+
+            using var source = File.OpenRead(artifact);
+            using var sha256 = SHA256.Create();
+            string digest = BitConverter.ToString(sha256.ComputeHash(source)).Replace("-", "");
+            if (!string.Equals(digest, identity.sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The artifact SHA-256 differs from build-identity.json.");
         }
 
         private string Run(string executable, bool credentials, params string[] args)

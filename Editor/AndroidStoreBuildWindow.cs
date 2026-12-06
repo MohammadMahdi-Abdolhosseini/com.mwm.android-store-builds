@@ -13,6 +13,10 @@ namespace Mwm.AndroidStoreBuilds
     internal sealed class AndroidStoreBuildWindow : EditorWindow
     {
         [SerializeField] private int selection = 1;
+        [SerializeField] private bool migratedSelection;
+        [SerializeField] private List<string> selectedPresetIds = new();
+        private static readonly string[] LegacyPresetIds =
+            { "bazaar-aab", "bazaar-apk-arm64", "myket-apk-arm64", "myket-apk-armv7" };
         [SerializeField] private int section;
         private Vector2 scroll;
         private string draftVersion;
@@ -53,6 +57,22 @@ namespace Mwm.AndroidStoreBuilds
 
         private void DrawBuild()
         {
+            IReadOnlyList<BuildPreset> presets;
+            try { presets = BuildPresets.All; }
+            catch (Exception error)
+            {
+                EditorGUILayout.HelpBox(error.Message, MessageType.Error);
+                return;
+            }
+            if (!migratedSelection)
+            {
+                for (int i = 0; i < LegacyPresetIds.Length; i++)
+                    if ((selection & (1 << i)) != 0)
+                        selectedPresetIds.Add(LegacyPresetIds[i]);
+                migratedSelection = true;
+            }
+            bool hasSelection = presets.Any(preset => selectedPresetIds.Contains(preset.Id));
+
             using (new EditorGUI.DisabledScope(busy))
             {
                 DrawBuildSettings();
@@ -62,15 +82,18 @@ namespace Mwm.AndroidStoreBuilds
             using (new EditorGUI.DisabledScope(busy))
             {
                 EditorGUILayout.LabelField("Android build presets", EditorStyles.boldLabel);
-                for (int i = 0; i < BuildPresets.All.Count; i++)
+                foreach (var preset in presets)
                 {
-                    int bit = 1 << i;
-                    bool selected = EditorGUILayout.ToggleLeft(BuildPresets.All[i].Label, (selection & bit) != 0);
-                    selection = selected ? selection | bit : selection & ~bit;
+                    bool wasSelected = selectedPresetIds.Contains(preset.Id);
+                    bool selected = EditorGUILayout.ToggleLeft(preset.Label, wasSelected);
+                    if (selected && !wasSelected)
+                        selectedPresetIds.Add(preset.Id);
+                    else if (!selected && wasSelected)
+                        selectedPresetIds.Remove(preset.Id);
                 }
             }
 
-            using (new EditorGUI.DisabledScope(busy || localBuild != null || editVersion || selection == 0))
+            using (new EditorGUI.DisabledScope(busy || localBuild != null || editVersion || !hasSelection))
             {
                 if (GUILayout.Button("Build Locally"))
                     BuildLocally(cleanBuild: false);
@@ -83,7 +106,7 @@ namespace Mwm.AndroidStoreBuilds
             {
                 EditorGUILayout.LabelField(AndroidStoreBuild.HasLocalKeystore
                     ? "Local signing: custom keystore" : "Local signing: debug");
-                using (new EditorGUI.DisabledScope(selection == 0))
+                using (new EditorGUI.DisabledScope(!hasSelection))
                     if (GUILayout.Button("Filenames", EditorStyles.miniButton, GUILayout.Width(75)))
                         FilenameWindow.Open(Selected().ToArray());
             }
@@ -394,7 +417,7 @@ namespace Mwm.AndroidStoreBuilds
             ReportProgress(0, "Checking the current branch…");
             try
             {
-                link = await GitHubStoreBuild.StartAsync(selection,
+                link = await GitHubStoreBuild.StartAsync(Selected().Select(preset => preset.Id).ToArray(),
                     new Progress<(float Fraction, string Label)>(stage => ReportProgress(stage.Fraction, stage.Label)));
                 SetMessage("Build tag pushed. Download the unsigned artifact from its GitHub Actions run.", MessageType.Info);
             }
@@ -411,9 +434,7 @@ namespace Mwm.AndroidStoreBuilds
 
         private IEnumerable<BuildPreset> Selected()
         {
-            for (int i = 0; i < BuildPresets.All.Count; i++)
-                if ((selection & (1 << i)) != 0)
-                    yield return BuildPresets.All[i];
+            return BuildPresets.All.Where(preset => selectedPresetIds.Contains(preset.Id));
         }
 
         private static string FormatDuration(TimeSpan duration) =>

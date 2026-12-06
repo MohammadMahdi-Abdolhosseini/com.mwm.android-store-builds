@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.13] - 2026-12-06
+
+- Use a game-owned preset catalog for local and GitHub builds. Verify Android artifact identity, ABI, billing markers, and signing state.
+
 ## [0.1.12] - 2026-12-05
 
 - Update the README and package adoption skill.
